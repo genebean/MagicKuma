@@ -3,6 +3,7 @@ package magic
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
@@ -236,18 +237,9 @@ func (p Policy) monitor(id string, m Monitor) error {
 		return problem("interval", "outside policy bounds")
 	}
 	if httpType {
-		s, _ := m["url"].(string)
-		u, err := p.normalizeURL(s)
-		if err != nil {
-			return problem("url", err.Error())
+		if err := p.validateHTTP(id, m); err != nil {
+			return err
 		}
-		m["url"] = u
-		if v, ok := m["max_redirects"]; ok {
-			if n, ok := number(v); !ok || n != 0 {
-				return problem("max_redirects", "redirects must be disabled")
-			}
-		}
-		m["max_redirects"] = json.Number("0")
 	} else {
 		s, _ := m["hostname"].(string)
 		h, e := p.host(s)
@@ -268,29 +260,85 @@ func (p Policy) monitor(id string, m Monitor) error {
 		}
 	}
 	if typ == "json-query" {
-		s, _ := m["json_path"].(string)
-		if !queryPattern.MatchString(s) {
-			return problem("json_path", "expected a simple JSONata field path")
-		}
-		if op, ok := m["json_path_operator"]; ok {
-			if !slices.Contains([]any{"==", "!=", ">", ">=", "<", "<=", "contains"}, op) {
-				return problem("json_path_operator", "unsupported comparison")
-			}
-		}
-		switch value := m["expected_value"].(type) {
-		case json.Number:
-			if !strings.ContainsAny(value.String(), ".eE") {
-				if _, err := value.Int64(); err != nil {
-					return problem("expected_value", "integer outside the static TOML range")
-				}
-			}
-			if _, err := value.Float64(); err != nil {
-				return problem("expected_value", "number outside the upstream numeric range")
-			}
-		case string:
-		default:
-			return problem("expected_value", "expected a string or number")
-		}
+		return validateQuery(id, m)
 	}
 	return nil
+}
+
+func (p Policy) validateHTTP(id string, m Monitor) error {
+	problem := func(k, why string) error { return invalid("monitors."+id+"."+k, why) }
+	s, _ := m["url"].(string)
+	u, err := p.normalizeURL(s)
+	if err != nil {
+		return problem("url", err.Error())
+	}
+	m["url"] = u
+	if v, ok := m["max_redirects"]; ok {
+		if n, ok := number(v); !ok || n != 0 {
+			return problem("max_redirects", "redirects must be disabled")
+		}
+	}
+	m["max_redirects"] = json.Number("0")
+
+	return nil
+}
+
+func validateQuery(id string, m Monitor) error {
+	problem := func(k, why string) error { return invalid("monitors."+id+"."+k, why) }
+	s, _ := m["json_path"].(string)
+	if !queryPattern.MatchString(s) {
+		return problem("json_path", "expected a simple JSONata field path")
+	}
+	if op, ok := m["json_path_operator"]; ok {
+		if !slices.Contains([]any{"==", "!=", ">", ">=", "<", "<=", "contains"}, op) {
+			return problem("json_path_operator", "unsupported comparison")
+		}
+	}
+	switch value := m["expected_value"].(type) {
+	case json.Number:
+		if !strings.ContainsAny(value.String(), ".eE") {
+			if _, err := value.Int64(); err != nil {
+				return problem("expected_value", "integer outside the static TOML range")
+			}
+		}
+		if _, err := value.Float64(); err != nil {
+			return problem("expected_value", "number outside the upstream numeric range")
+		}
+	case string:
+	default:
+		return problem("expected_value", "expected a string or number")
+	}
+	return nil
+}
+
+func applyPolicy(id string, r record, clients map[string]Policy) (bool, error) {
+	p, configured := clients[id]
+	changed := false
+	count := len(r.Pending)
+	for key := range r.Manifest.Monitors {
+		if _, pending := r.Pending[key]; !pending {
+			count++
+		}
+	}
+	for key, m := range r.Manifest.Monitors {
+		if !idPattern.MatchString(key) || m == nil || m["type"] != r.Types[key] {
+			return false, fmt.Errorf("inconsistent identity in %s", id)
+		}
+		reason := ""
+		switch {
+		case !configured:
+			reason = "client missing from policy"
+		case count > p.MaxMonitors:
+			reason = "quota reduced"
+		default:
+			if e := p.monitor(key, m); e != nil {
+				reason = e.Error()
+			}
+		}
+		if reason != "" && r.Pending[key] == "" {
+			r.Pending[key] = reason
+			changed = true
+		}
+	}
+	return changed, nil
 }

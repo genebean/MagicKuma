@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -42,8 +43,9 @@ func Load(path string) (Config, error) {
 	if c.Listen == "" {
 		c.Listen = "127.0.0.1:8085"
 	}
-	host, _, err := net.SplitHostPort(c.Listen)
-	if err != nil || !net.ParseIP(host).IsLoopback() {
+	host, port, err := net.SplitHostPort(c.Listen)
+	n, portErr := strconv.ParseUint(port, 10, 16)
+	if err != nil || portErr != nil || n == 0 || !net.ParseIP(host).IsLoopback() {
 		return c, errors.New("listen must be a loopback IP:port behind HTTPS")
 	}
 	if !filepath.IsAbs(c.StateDir) {
@@ -140,7 +142,7 @@ func validateExport(stateDir, file string) error {
 	}
 	first, _, _ := strings.Cut(rel, string(os.PathSeparator))
 	switch first {
-	case ".", "manifests", "metadata", "writer.lock":
+	case ".", "manifests", "metadata", "writer.lock", marker, "admin":
 		return errors.New("generatedFile overlaps authoritative state")
 	}
 	return nil
