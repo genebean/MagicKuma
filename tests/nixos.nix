@@ -52,6 +52,9 @@ pkgs.testers.runNixOSTest {
     import base64
     import shlex
     server.start()
+    server.wait_for_unit("multi-user.target")
+    server.succeed("systemctl start magickuma-init.service")
+    server.succeed("systemctl start magickuma-server.service")
     server.wait_for_unit("magickuma-server.service")
     server.wait_for_unit("nginx.service")
     client.start()

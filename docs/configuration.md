@@ -19,6 +19,8 @@ A publication trigger must enqueue an independent job without making a monitored
 
 ## NixOS installation
 
+After the first switch, check the persistent mounts and secrets. Run `sudo systemctl start magickuma-init.service` once, then `sudo systemctl start magickuma-server.service`. Subsequent boots require the state marker. If it disappears, check mounts and restore the backup.
+
 Use the linked client and server modules on the corresponding machines. Each host can evaluate its own flake. The client timer and service restart hooks enqueue the same oneshot. A separate active activation unit detects changes to the Nix-generated manifest. Transient failures retry after `retryDelay`. A rejected credential or manifest waits for the next timer, service trigger or deployment. Token and hash files are supplied to systemd as runtime credentials. Restart the receiver after rotating hash files.
 
 [Complete consumer example](../examples/nixos.nix)

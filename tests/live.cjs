@@ -76,6 +76,7 @@ async function main() {
   const config = dir+"/server.json", stateDir=dir+"/state", snapshot=stateDir+"/generated/snapshot.json";
   const policy={tokenHashFiles:[hash],allowedNetworks:["127.0.0.1/32"],allowedPorts:[target],allowedMonitorTypes:["json-query"]};
   fs.writeFileSync(config,JSON.stringify({stateDir,listen:"127.0.0.1:"+mp,clients:{site:policy}}));
+  execFileSync(mk,["init","-config",config]);
   let receiver=start(mk,["serve","-config",config]);
   await until(async ()=>(await fetch(upstream+"/readyz")).ok,"receiver");
   const key=dir+"/key.pem",cert=dir+"/cert.pem";

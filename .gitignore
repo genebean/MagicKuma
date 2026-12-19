@@ -1,0 +1,6 @@
+*.token
+*.sha256
+/magickuma
+/coverage.out
+/result
+/dist/

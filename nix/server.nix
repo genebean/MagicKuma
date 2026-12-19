@@ -6,6 +6,7 @@ let
   list = t: mkOption { type = types.listOf t; default = []; };
   indexed = name: p: lib.imap0 (i: path: { inherit path; key = "hash-${name}-${toString i}"; }) p.tokenHashFiles;
   credentials = lib.concatLists (lib.mapAttrsToList indexed cfg.clients);
+  statePaths = [ "/var/lib/magickuma" (builtins.dirOf cfg.generatedFile) ];
   serverConfig = pkgs.writeText "magickuma-server.json" (builtins.toJSON {
     listen = "${if lib.hasInfix ":" cfg.listenAddress then "[${cfg.listenAddress}]" else cfg.listenAddress}:${toString cfg.port}";
     stateDir = "/var/lib/magickuma";
@@ -50,6 +51,7 @@ in {
       isSystemUser = true; group = "magickuma-reader"; extraGroups = [ "magickuma" ];
     };
     systemd.services.magickuma-reader = lib.mkIf cfg.reconciler.enable {
+      unitConfig.RequiresMountsFor = statePaths ++ [ "/var/lib/magickuma-autokuma" ];
       description = "AutoKuma reader for immutable MagicKuma snapshots";
       wantedBy = [ "multi-user.target" ]; after = [ "network-online.target" "magickuma-server.service" ];
       environment.AUTOKUMA__DATA_PATH = "/var/lib/magickuma-autokuma";
@@ -69,7 +71,30 @@ in {
     };
     users.groups.magickuma = {};
     users.users.magickuma = { isSystemUser = true; group = "magickuma"; };
+    environment.systemPackages = [ cfg.package ];
+    # Explicitly started by the administrator once. Never initialize on boot.
+    systemd.services.magickuma-init = {
+      description = "Initialize MagicKuma storage";
+      unitConfig.RequiresMountsFor = statePaths;
+      serviceConfig = {
+        Type = "oneshot";
+        User = "magickuma";
+        Group = "magickuma";
+        StateDirectory = [ "magickuma" "magickuma-export" ];
+        StateDirectoryMode = "0750";
+        LoadCredential = map (x: "${x.key}:${x.path}") credentials;
+        ExecStart = "${lib.getExe cfg.package} init -config ${serverConfig}";
+        UMask = "0077";
+        NoNewPrivileges = true;
+        ProtectSystem = "strict";
+        ProtectHome = true;
+      };
+    };
     systemd.services.magickuma-server = {
+      unitConfig = {
+        RequiresMountsFor = statePaths;
+        ConditionPathExists = "/var/lib/magickuma/magickuma-state-v1";
+      };
       description = "MagicKuma publication receiver";
       wantedBy = [ "multi-user.target" ];
       serviceConfig = {
