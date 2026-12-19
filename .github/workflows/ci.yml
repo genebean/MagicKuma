@@ -51,7 +51,11 @@ jobs:
         with: { go-version: stable, cache: false }
       - run: go install gotest.tools/gotestsum@v1.13.0
       - name: Unit, HTTPS and race tests
-        run: gotestsum --junitfile unit.xml -- -race -coverprofile=coverage.out ./...
+        run: gotestsum --junitfile unit.xml -- -race -coverpkg=./... -coverprofile=coverage.out ./...
+      - name: Report statement coverage
+        run: |
+          go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY" > total.txt
+          awk '$NF + 0 < 90 { print "Combined statement coverage must reach 90%"; exit 1 }' total.txt
       - if: always() && hashFiles('unit.xml') != ''
         run: python3 ci/report.py unit.xml --summary
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

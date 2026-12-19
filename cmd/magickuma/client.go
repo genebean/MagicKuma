@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/genebean/magickuma/internal/magic"
 	"io"
 	"mime"
 	"net/http"
@@ -14,6 +13,8 @@ import (
 	"os"
 	"strings"
 	"time"
+
+	"github.com/genebean/magickuma/internal/magic"
 )
 
 func request(ctx context.Context, cmd, origin, tokenFile string, data []byte) error {

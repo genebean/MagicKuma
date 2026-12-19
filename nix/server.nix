@@ -3,7 +3,11 @@
 let
   inherit (lib) mkOption types;
   cfg = config.services.magickuma.server;
-  list = t: mkOption { type = types.listOf t; default = []; };
+  list = type: description: example: mkOption {
+    type = types.listOf type;
+    default = [ ];
+    inherit description example;
+  };
   indexed = name: p: lib.imap0 (i: path: { inherit path; key = "hash-${name}-${toString i}"; }) p.tokenHashFiles;
   credentials = lib.concatLists (lib.mapAttrsToList indexed cfg.clients);
   statePaths = [ "/var/lib/magickuma" (builtins.dirOf cfg.generatedFile) ];
@@ -18,26 +22,44 @@ let
 in {
   options.services.magickuma.server = {
     enable = lib.mkEnableOption "MagicKuma receiver";
-    package = mkOption { type = types.package; default = self.packages.${pkgs.stdenv.hostPlatform.system}.default; };
-    listenAddress = mkOption { type = types.str; default = "127.0.0.1"; };
-    port = mkOption { type = types.port; default = 8085; };
+    package = mkOption {
+      type = types.package;
+      default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      defaultText = lib.literalExpression "inputs.magickuma.packages.\${system}.default";
+      description = "MagicKuma CLI and service executable.";
+    };
+    listenAddress = mkOption { type = types.str; default = "127.0.0.1"; description = "Loopback IP behind the TLS proxy."; example = "::1"; };
+    port = mkOption { type = types.port; default = 8085; description = "Local HTTP port used by the proxy."; };
     generatedFile = mkOption { type = types.str; default = "/var/lib/magickuma-export/snapshot.json"; description = "Aggregate in a dedicated writable directory."; };
-    staleAfter = mkOption { type = types.str; default = "1h"; };
+    staleAfter = mkOption { type = types.str; default = "1h"; description = "Publication age before the freshness probe fails. Existing checks keep running."; example = "45m"; };
     reconciler = {
       enable = lib.mkEnableOption "a dedicated AutoKuma reader for MagicKuma";
       package = lib.mkPackageOption pkgs "autokuma" {};
       environmentFile = mkOption { type = types.str; description = "Runtime systemd EnvironmentFile containing the upstream Kuma connection settings."; };
     };
-    clients = mkOption { default = {}; type = types.attrsOf (types.submodule {
+    clients = mkOption {
+      default = { };
+      description = "Policies keyed by client ID. Restarting applies grants and queues unauthorized checks for retirement.";
+      type = types.attrsOf (types.submodule {
       options = {
-        tokenHashFiles = list types.str;
-        allowedDomains = list types.str;
-        allowedNetworks = list types.str;
-        allowedPorts = list types.port;
-        allowedMonitorTypes = list types.str;
-        unrestricted = mkOption { type = types.bool; default = false; };
-        maxMonitors = mkOption { type = types.ints.positive; default = 100; };
-        minInterval = mkOption { type = types.ints.positive; default = 60; };
+        tokenHashFiles = list types.str
+          "Absolute runtime paths to SHA-256 hashes. Restart the receiver after rotation. An empty list revokes publication."
+          [ "/run/secrets/web.sha256" ];
+        allowedDomains = list types.str
+          "Exact DNS names or a wildcard for one label. Restrict resolved addresses at the executor."
+          [ "web.example.org" "*.apps.example.org" ];
+        allowedNetworks = list types.str
+          "Canonical IPv4 and IPv6 CIDRs for literal targets. DNS names use allowedDomains independently."
+          [ "192.0.2.0/24" "2001:db8::/48" ];
+        allowedPorts = list types.port
+          "Allowed HTTP, HTTPS and TCP destination ports. Include default ports explicitly."
+          [ 443 22 ];
+        allowedMonitorTypes = list types.str
+          "Allow only the needed types from http, keyword, json-query, port and ping."
+          [ "http" "keyword" ];
+        unrestricted = mkOption { type = types.bool; default = false; description = "Trust all destinations, ports and implemented types. Quotas and field checks still apply."; };
+        maxMonitors = mkOption { type = types.ints.between 1 10000; default = 100; description = "Check quota including outstanding retirements."; };
+        minInterval = mkOption { type = types.ints.between 1 86400; default = 60; description = "Minimum interval in seconds between scheduled checks."; };
       };
     }); };
   };
@@ -51,7 +73,10 @@ in {
       isSystemUser = true; group = "magickuma-reader"; extraGroups = [ "magickuma" ];
     };
     systemd.services.magickuma-reader = lib.mkIf cfg.reconciler.enable {
-      unitConfig.RequiresMountsFor = statePaths ++ [ "/var/lib/magickuma-autokuma" ];
+      unitConfig = {
+        RequiresMountsFor = statePaths ++ [ "/var/lib/magickuma-autokuma" ];
+        ConditionPathExists = "/var/lib/magickuma/magickuma-state-v1";
+      };
       description = "AutoKuma reader for immutable MagicKuma snapshots";
       wantedBy = [ "multi-user.target" ]; after = [ "network-online.target" "magickuma-server.service" ];
       environment.AUTOKUMA__DATA_PATH = "/var/lib/magickuma-autokuma";
@@ -88,6 +113,20 @@ in {
         NoNewPrivileges = true;
         ProtectSystem = "strict";
         ProtectHome = true;
+      };
+    };
+    systemd.services.magickuma-validate = {
+      description = "Preview MagicKuma policy changes with runtime credentials";
+      unitConfig.RequiresMountsFor = statePaths;
+      serviceConfig = {
+        Type = "oneshot";
+        User = "magickuma";
+        Group = "magickuma";
+        LoadCredential = map (x: "${x.key}:${x.path}") credentials;
+        ExecStart = "${lib.getExe cfg.package} validate -config ${serverConfig}";
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        NoNewPrivileges = true;
       };
     };
     systemd.services.magickuma-server = {

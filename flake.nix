@@ -14,7 +14,8 @@
       };
       packages = each (system: { default = nixpkgs.legacyPackages.${system}.buildGoModule {
         pname = "magickuma";
-        version = "0.0.0-dev";
+        version = "0.0.0-${self.shortRev or "dev"}";
+        ldflags = [ "-X github.com/genebean/magickuma/internal/magic.Version=${self.shortRev or "dev"}" ];
         src = ./.;
         vendorHash = null;
         subPackages = [ "cmd/magickuma" ];
