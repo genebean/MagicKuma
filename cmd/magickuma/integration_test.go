@@ -136,8 +136,8 @@ func TestOperatorLifecycle(t *testing.T) {
 	if !d.overview(t).Clients["web"].Stale {
 		t.Fatal("unpublished client appears fresh")
 	}
-	for _, route := range []string{"status", "ack-retired", "decommission"} {
-		req, err := http.NewRequest(map[string]string{"status": "GET", "ack-retired": "POST", "decommission": "POST"}[route], "http://"+d.addr+"/"+route, nil)
+	for route, method := range map[string]string{"status": "GET", "ack-retired": "POST", "decommission": "POST"} {
+		req, err := http.NewRequest(method, "http://"+d.addr+"/"+route, nil)
 		if err != nil {
 			t.Fatal(err)
 		}

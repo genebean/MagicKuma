@@ -96,6 +96,10 @@ func materialize(work string, b []byte) (string, error) {
 // tree and later reopens individual paths, so even an atomic symlink swap
 // can mix generations during a scan. Keep the old path until its child exits.
 func RunAutoKuma(ctx context.Context, file, program, work string) error {
+	return supervise(ctx, file, program, work, 5*time.Second)
+}
+
+func supervise(ctx context.Context, file, program, work string, interval time.Duration) error {
 	if !filepath.IsAbs(work) || !filepath.IsAbs(file) || !filepath.IsAbs(program) {
 		return errors.New("program, snapshot and work-dir must be absolute")
 	}
@@ -120,7 +124,7 @@ func RunAutoKuma(ctx context.Context, file, program, work string) error {
 			active.stop()
 		}
 	}()
-	ticker := time.NewTicker(5 * time.Second)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 	for {
 		if active != nil {
