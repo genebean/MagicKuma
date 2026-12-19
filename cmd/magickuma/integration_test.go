@@ -86,8 +86,9 @@ func (d deployment) start(t *testing.T) func() {
 			if err != nil {
 				t.Error(err)
 			}
-		case <-time.After(5 * time.Second):
-			t.Error("server failed to stop")
+			// Allow the receiver its full 15-second graceful shutdown window.
+		case <-time.After(20 * time.Second):
+			t.Fatal("server failed to stop")
 		}
 	}
 	t.Cleanup(func() {
