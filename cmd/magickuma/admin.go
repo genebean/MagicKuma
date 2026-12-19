@@ -60,6 +60,21 @@ func clientCommand(ctx context.Context, cmd string, fs *flag.FlagSet, args []str
 }
 
 func localRequest(ctx context.Context, cmd, socket, client, monitor string, asJSON bool, out io.Writer) error {
+	var report magic.Overview
+	if err := callAdmin(ctx, cmd, socket, client, monitor, &report); err != nil {
+		return err
+	}
+	if cmd != "status" {
+		return nil
+	}
+	if asJSON {
+		return json.NewEncoder(out).Encode(report)
+	}
+	return printOverview(out, report)
+}
+
+// Only status returns a response body. Mutations expect HTTP 204.
+func callAdmin(ctx context.Context, cmd, socket, client, monitor string, report *magic.Overview) error {
 	if socket == "" {
 		socket = magic.SocketPath("/var/lib/magickuma")
 	}
@@ -89,14 +104,7 @@ func localRequest(ctx context.Context, cmd, socket, client, monitor string, asJS
 		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
 		return errors.New(resp.Status + " " + strings.TrimSpace(string(b)))
 	}
-	var report magic.Overview
-	if err := json.NewDecoder(resp.Body).Decode(&report); err != nil {
-		return err
-	}
-	if asJSON {
-		return json.NewEncoder(out).Encode(report)
-	}
-	return printOverview(out, report)
+	return json.NewDecoder(resp.Body).Decode(report)
 }
 
 func printOverview(out io.Writer, report magic.Overview) error {
@@ -127,6 +135,9 @@ func printOverview(out io.Writer, report magic.Overview) error {
 		return err
 	}
 	fmt.Fprintf(out, "\nReceiver %s  storage OK=%t  export current=%t\n", report.Version, report.StorageOK, report.Generated)
+	if r := report.Reader; r != nil {
+		fmt.Fprintf(out, "Reader heartbeat=%t  current input=%t  child starts=%d\n", r.Up, r.Current, r.Starts)
+	}
 	pending := false
 	for _, name := range names {
 		for _, id := range slices.Sorted(maps.Keys(report.Clients[name].Pending)) {

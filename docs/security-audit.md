@@ -64,3 +64,29 @@ See [testing](testing.md) for regression coverage and the [runbook](runbook.md)
 for recovery. Readiness covers local generation and pending retirements.
 Verify execution in Kuma separately. This review does not certify downstream
 software, production egress controls or a particular deployment.
+
+## Combined implementation review, December 19, 2026
+
+The integration branch starts with the tested tree from #21. The reader
+now writes a timestamp and a digest into its runtime directory. Its input
+directories and persistent ownership data remain private. The receiver
+opens the status file without following a final symlink, rejects nonregular
+files, limits reads to 1 KiB plus an overflow byte and exposes only numeric
+observations to scrapers. A compromised reader can misreport its own
+health. Its heartbeat cannot authorize a publication, acknowledge retirement
+or prove that a check succeeded. Keep the reader runtime directory on a
+trusted local filesystem. The private administration socket remains separate.
+
+The follow-up gosec review examined 24 notices without suppressions.
+Variable paths come from operator arguments, protected configuration,
+temporary reader inputs or validated record IDs. HTTP client calls use the
+configured publisher HTTPS origin with redirects disabled or an explicit
+local Unix socket. The private control directory needs mode 0700 for owner
+traversal. These reports do not establish a remote path or URL input from a
+publishing client. Reassess those boundaries when adding transports or
+administrative commands.
+
+CI checks current source and the image executable with govulncheck and
+runs Betterleaks with credential validation disabled. The metrics fixture
+uses loopback scrapers and evaluates alert expressions without routing
+notifications. The release rehearsal does not have write credentials.

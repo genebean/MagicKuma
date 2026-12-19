@@ -18,7 +18,11 @@ type Statistics struct {
 func (s *Store) Statistics() Statistics {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	stats := Statistics{GenerationFailures: s.generationFailures, GenerationPending: !s.exportCurrent(), StorageOK: !s.storageFailed && s.checkWriter() == nil}
+	stats := Statistics{
+		GenerationFailures: s.generationFailures,
+		GenerationPending:  !s.exportCurrent(),
+		StorageOK:          !s.storageFailed && s.checkWriter() == nil,
+	}
 	now := time.Now()
 	if s.c.ReaderDir != "" {
 		stats.Reader = s.readerStatus(now, !stats.GenerationPending)
@@ -55,11 +59,7 @@ func (a *API) metrics(w http.ResponseWriter, _ *http.Request) {
 		metric("gauge", "reader_start_time_seconds", "Unix timestamp of the last observed child start.", r.Started)
 		metric("gauge", "reader_starts", "Child starts during the current supervisor lifetime including configuration changes.", r.Starts)
 	}
-	pending := 0
-	if s.GenerationPending {
-		pending = 1
-	}
-	metric("gauge", "generation_pending", "Desired state awaiting local generation.", pending)
+	metric("gauge", "generation_pending", "Desired state awaiting local generation.", flagValue(s.GenerationPending))
 	metric("gauge", "declared_monitors", "Monitors in current persisted declarations.", s.Declared)
 	metric("gauge", "stale_clients", "Credentialed clients with missing or overdue publications.", s.Stale)
 	metric("gauge", "pending_retirements", "Checks awaiting explicit operator retirement.", s.Pending)

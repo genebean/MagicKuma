@@ -1,6 +1,6 @@
 # Working on MagicKuma
 
-Use focused branches and pull requests. Keep the default branch deployable. Link a change to its tracking issue. Use ordinary Go and the standard library unless a dependency buys a concrete capability. Run gofmt, go vet ./..., go test -race ./..., and nix flake check for the platforms affected.
+Use focused branches and pull requests. Keep the default branch deployable. Link a change to its tracking issue. Use ordinary Go and the standard library unless a dependency buys a concrete capability. Run gofmt, go vet ./..., go test -race -shuffle=on -count=1 ./..., and nix flake check for the platforms affected.
 
 The token selects the client namespace. Treat every byte in a publication as untrusted. Review a new field through the entire chain from JSON through AutoKuma's template and TOML conversion to the check Uptime Kuma actually executes. Pair every delegated capability with policy tests. Keep network destinations, credentials, and payloads out of logs.
 

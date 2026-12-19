@@ -254,6 +254,10 @@ func TestDoctorOutput(t *testing.T) {
 		"web": {Enabled: true, Status: magic.Status{Stale: true, Pending: map[string]string{"old": "removed"}}},
 	}}
 	var buf bytes.Buffer
+	if err := printOverview(&buf, r); err != nil || !strings.Contains(buf.String(), "current input=false") {
+		t.Fatal(err, buf.String())
+	}
+	buf.Reset()
 	if !errors.Is(diagnose(r, true, false, &buf), errUnhealthy) || !strings.Contains(buf.String(), "pause withdrawn") {
 		t.Fatal(buf.String())
 	}

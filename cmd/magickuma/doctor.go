@@ -1,16 +1,16 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/genebean/magickuma/internal/magic"
 	"io"
 	"maps"
 	"slices"
+
+	"github.com/genebean/magickuma/internal/magic"
 )
 
 var errUnhealthy = errors.New("receiver needs attention")
@@ -22,12 +22,8 @@ func doctor(ctx context.Context, fs *flag.FlagSet, args []string, out io.Writer)
 	if err := parseFlags(fs, args); err != nil {
 		return err
 	}
-	var data bytes.Buffer
-	if err := localRequest(ctx, "status", *socket, "", "", true, &data); err != nil {
-		return err
-	}
 	var report magic.Overview
-	if err := json.Unmarshal(data.Bytes(), &report); err != nil {
+	if err := callAdmin(ctx, "status", *socket, "", "", &report); err != nil {
 		return err
 	}
 	return diagnose(report, *verbose, *machine, out)
