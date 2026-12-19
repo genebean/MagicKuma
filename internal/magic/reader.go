@@ -92,7 +92,9 @@ func materialize(work string, b []byte) (string, error) {
 }
 
 // RunAutoKuma pins one directory per child. A failed read or materialization
-// leaves a healthy reader on its previous complete input.
+// leaves a healthy reader on its previous complete input. AutoKuma walks the
+// tree and later reopens individual paths, so even an atomic symlink swap
+// can mix generations during a scan. Keep the old path until its child exits.
 func RunAutoKuma(ctx context.Context, file, program, work string) error {
 	if !filepath.IsAbs(work) || !filepath.IsAbs(file) || !filepath.IsAbs(program) {
 		return errors.New("program, snapshot and work-dir must be absolute")

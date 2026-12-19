@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,12 +8,10 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
-	"mime"
+	"net"
 	"net/http"
-	"net/url"
 	"os"
 	"os/signal"
-	"strings"
 	"syscall"
 	"time"
 
@@ -26,12 +23,13 @@ const usage = `magickuma - Distributed, declarative monitoring for Uptime Kuma
   init           -config FILE (first installation or legacy upgrade)
   serve          -config FILE
   publish        -url HTTPS_ORIGIN -token-file FILE -manifest FILE
-  validate       -manifest FILE
+  validate       -manifest FILE | -config FILE
   status         -url HTTPS_ORIGIN -token-file FILE
+  status         -all | -client ID [-socket PATH] [-json]
   token generate -token-file NEW_FILE -hash-file NEW_FILE
   inspect        -config FILE -client ID                      (server stopped)
-  decommission   -config FILE -client ID                      (server stopped)
-  ack-retired    -config FILE -client ID -monitor ID          (server stopped)
+  decommission   -client ID [-socket PATH | -config FILE]
+  ack-retired    -client ID -monitor ID [-socket PATH | -config FILE]
   run-autokuma   -snapshot FILE -program AUTOKUMA -work-dir DIR
   version
 
@@ -44,73 +42,78 @@ var errRejected = errors.New("publication rejected")
 type usageError string
 
 func (e usageError) Error() string { return string(e) }
+
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, nil)))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	if err := run(ctx, os.Args[1:]); err != nil {
-		if errors.Is(err, flag.ErrHelp) {
-			return
-		}
-		fmt.Fprintln(os.Stderr, err)
-		var u usageError
-		if errors.As(err, &u) {
-			os.Exit(2)
-		}
-		if errors.Is(err, errRejected) {
-			os.Exit(3)
-		}
-		os.Exit(1)
+	os.Exit(exitCode(run(ctx, os.Args[1:])))
+}
+
+func exitCode(err error) int {
+	if err == nil || errors.Is(err, flag.ErrHelp) {
+		return 0
 	}
+	fmt.Fprintln(os.Stderr, err)
+	var u usageError
+	if errors.As(err, &u) {
+		return 2
+	}
+	if errors.Is(err, errRejected) {
+		return 3
+	}
+	return 1
 }
 
 func run(ctx context.Context, args []string) error {
 	if len(args) == 0 {
 		return usageError(usage)
 	}
-	cmd := args[0]
-	args = args[1:]
-	if cmd == "help" || cmd == "--help" || cmd == "-h" {
+	cmd, args := args[0], args[1:]
+	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
+	switch cmd {
+	case "help", "-h", "--help":
 		fmt.Print(usage)
 		return nil
-	}
-	fs := flag.NewFlagSet(cmd, flag.ContinueOnError)
-	var conf, origin, token, manifest, hash, client, monitor, snapshot, program, work string
-	opt := func(v *string, key, desc string) { fs.StringVar(v, key, "", desc) }
-	switch cmd {
 	case "version":
 		fmt.Println(magic.Version)
 		return nil
-	case "init", "serve", "inspect", "decommission", "ack-retired":
-		opt(&conf, "config", "native server JSON")
-		if cmd != "serve" && cmd != "init" {
-			opt(&client, "client", "authenticated namespace")
-		}
-		if cmd == "ack-retired" {
-			opt(&monitor, "monitor", "local ID already paused or deleted in Kuma")
-		}
 	case "publish", "status":
-		opt(&origin, "url", "HTTPS origin")
-		opt(&token, "token-file", "raw bearer token file")
-		if cmd == "publish" {
-			opt(&manifest, "manifest", "desired-state JSON file")
-		}
+		return clientCommand(ctx, cmd, fs, args)
 	case "validate":
-		opt(&manifest, "manifest", "desired-state JSON file")
+		return validateCommand(fs, args)
+	case "init", "serve", "inspect", "decommission", "ack-retired":
+		return serverCommand(ctx, cmd, fs, args)
 	case "token":
 		if len(args) == 0 || args[0] != "generate" {
 			return usageError(usage)
 		}
-		args = args[1:]
-		opt(&token, "token-file", "new private token file")
-		opt(&hash, "hash-file", "new server hash file")
+		token := fs.String("token-file", "", "new private token file")
+		hash := fs.String("hash-file", "", "new server hash file")
+		if err := parseFlags(fs, args[1:]); err != nil {
+			return err
+		}
+		if *token == "" || *hash == "" {
+			return usageError("supply -token-file and -hash-file")
+		}
+		return generate(*token, *hash)
 	case "run-autokuma":
-		opt(&snapshot, "snapshot", "path to generated snapshot")
-		opt(&program, "program", "AutoKuma executable")
-		opt(&work, "work-dir", "private directory for immutable process inputs")
+		snapshot := fs.String("snapshot", "", "generated snapshot")
+		program := fs.String("program", "", "AutoKuma executable")
+		work := fs.String("work-dir", "", "private directory for immutable process inputs")
+		if err := parseFlags(fs, args); err != nil {
+			return err
+		}
+		if *snapshot == "" || *program == "" || *work == "" {
+			return usageError("supply -snapshot, -program and -work-dir")
+		}
+		return magic.RunAutoKuma(ctx, *snapshot, *program, *work)
 	default:
 		return usageError(usage)
 	}
+}
+
+func parseFlags(fs *flag.FlagSet, args []string) error {
 	if err := fs.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return err
@@ -120,159 +123,148 @@ func run(ctx context.Context, args []string) error {
 	if fs.NArg() != 0 {
 		return usageError(usage)
 	}
-	missing := ""
-	fs.VisitAll(func(f *flag.Flag) {
-		if f.Value.String() == "" {
-			missing = f.Name
-		}
-	})
-	if missing != "" {
-		return usageError("missing -" + missing)
+	return nil
+}
+
+func readManifest(path string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
 	}
-	switch cmd {
-	case "token":
-		return generate(token, hash)
-	case "run-autokuma":
-		return magic.RunAutoKuma(ctx, snapshot, program, work)
-	case "validate", "publish", "status":
-		var data []byte
-		var err error
-		if cmd != "status" {
-			f, e := os.Open(manifest)
-			if e != nil {
-				return e
-			}
-			defer f.Close()
-			data, err = io.ReadAll(io.LimitReader(f, magic.MaxBody+1))
-			if err != nil {
-				return err
-			}
-			if err = magic.ValidateOffline(data); err != nil {
-				return errors.Join(errRejected, err)
-			}
-		}
-		if cmd == "validate" {
-			return nil
-		}
-		return request(ctx, cmd, origin, token, data)
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, magic.MaxBody+1))
+	if err != nil {
+		return nil, err
 	}
-	c, err := magic.Load(conf)
+	if err := magic.ValidateOffline(data); err != nil {
+		return nil, errors.Join(errRejected, err)
+	}
+	return data, nil
+}
+
+func validateCommand(fs *flag.FlagSet, args []string) error {
+	manifest := fs.String("manifest", "", "client snapshot")
+	config := fs.String("config", "", "server JSON and policy impact")
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if (*manifest == "") == (*config == "") {
+		return usageError("choose -manifest or -config")
+	}
+	if *manifest != "" {
+		_, err := readManifest(*manifest)
+		return err
+	}
+	c, err := magic.Load(*config)
 	if err != nil {
 		return err
 	}
-	if cmd == "inspect" {
+	fmt.Println("Configuration valid.")
+	changes, err := magic.Preview(c)
+	if err != nil {
+		return fmt.Errorf("policy preview unavailable: %w", err)
+	}
+	fmt.Printf("%d new retirements proposed\n", len(changes))
+	for _, change := range changes {
+		fmt.Println(change)
+	}
+	return nil
+}
+
+func serverCommand(ctx context.Context, cmd string, fs *flag.FlagSet, args []string) error {
+	conf := fs.String("config", "", "native server JSON (offline for administrative commands)")
+	var client, monitor, socket string
+	if cmd == "inspect" || cmd == "decommission" || cmd == "ack-retired" {
+		fs.StringVar(&client, "client", "", "client namespace")
+	}
+	if cmd == "ack-retired" {
+		fs.StringVar(&monitor, "monitor", "", "local ID confirmed paused or deleted in Kuma")
+	}
+	if cmd == "decommission" || cmd == "ack-retired" {
+		fs.StringVar(&socket, "socket", "", "local admin socket")
+	}
+	if err := parseFlags(fs, args); err != nil {
+		return err
+	}
+	if cmd != "serve" && cmd != "init" && client == "" {
+		return usageError("missing -client")
+	}
+	if cmd == "ack-retired" && monitor == "" {
+		return usageError("missing -monitor")
+	}
+	if *conf == "" {
+		if cmd == "ack-retired" || cmd == "decommission" {
+			return localRequest(ctx, cmd, socket, client, monitor, false, os.Stdout)
+		}
+		return usageError("missing -config")
+	}
+	if socket != "" {
+		return usageError("choose -socket or -config")
+	}
+	c, err := magic.Load(*conf)
+	if err != nil {
+		return err
+	}
+	switch cmd {
+	case "init":
+		return magic.Initialize(c)
+	case "inspect":
 		status, err := magic.Inspect(c, client, time.Now().UTC())
 		if err != nil {
 			return err
 		}
 		return json.NewEncoder(os.Stdout).Encode(status)
-	}
-	if cmd == "init" {
-		return magic.Initialize(c)
-	}
-	if cmd != "serve" {
+	case "serve":
+		return serve(ctx, c)
+	default:
 		return magic.OfflineAdmin(c, cmd, client, monitor)
 	}
+}
+
+func serve(ctx context.Context, c magic.Config) error {
+	// Bind before revalidation so a busy listener cannot commit policy changes.
+	public, err := net.Listen("tcp", c.Listen)
+	if err != nil {
+		return err
+	}
+	defer public.Close()
 	s, err := magic.Open(c)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	a := magic.API{Config: c, Store: s}
-	server := http.Server{Addr: c.Listen, Handler: a.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
-	done := make(chan error, 1)
-	go func() { done <- server.ListenAndServe() }()
+	private, err := s.ListenAdmin()
+	if err != nil {
+		return err
+	}
+	defer private.Close()
+	api := magic.API{Config: c, Store: s}
+	receiver := httpServer(api.Handler())
+	admin := httpServer(s.AdminHandler())
+	done := make(chan error, 2)
+	go func() { done <- receiver.Serve(public) }()
+	go func() { done <- admin.Serve(private) }()
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	for {
 		select {
 		case <-ctx.Done():
-			shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
-			defer cancel()
-			return server.Shutdown(shutdown)
-		case err := <-done:
-			return err
+		case err = <-done:
 		case <-ticker.C:
-			a.Retry()
+			api.Retry()
+			continue
 		}
+		shutdown, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		return errors.Join(err, receiver.Shutdown(shutdown), admin.Shutdown(shutdown))
 	}
 }
 
-func request(ctx context.Context, cmd, origin, tokenFile string, data []byte) error {
-	u, e := url.Parse(origin)
-	if e != nil || u.Scheme != "https" || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
-		return errors.New("expected HTTPS origin")
+func httpServer(handler http.Handler) *http.Server {
+	return &http.Server{
+		Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second,
+		WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10,
 	}
-	method := "PUT"
-	u.Path = "/api/v1/monitors"
-	if cmd == "status" {
-		method = "GET"
-		u.Path = "/api/v1/status"
-	}
-	token, e := os.ReadFile(tokenFile)
-	if e != nil {
-		return e
-	}
-	req, e := http.NewRequestWithContext(ctx, method, u.String(), bytes.NewReader(data))
-	if e != nil {
-		return e
-	}
-	req.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(token)))
-	req.Header.Set("Content-Type", "application/json")
-	h := http.Client{Timeout: 30 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	resp, e := h.Do(req)
-	if e != nil {
-		return e
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		var problem struct{ Error, Message, Path string }
-		_ = json.NewDecoder(io.LimitReader(resp.Body, 8192)).Decode(&problem)
-		err := fmt.Errorf("HTTP %d %s %s %s", resp.StatusCode, problem.Error, problem.Path, problem.Message)
-		switch resp.StatusCode {
-		case http.StatusBadRequest, http.StatusUnauthorized, http.StatusForbidden, http.StatusRequestEntityTooLarge, http.StatusUnsupportedMediaType, http.StatusUnprocessableEntity:
-			return errors.Join(errRejected, err)
-		}
-		return err
-	}
-	return printResponse(cmd, resp, os.Stdout)
-}
-
-// A reverse proxy may return an HTML login page with HTTP 200.
-func printResponse(cmd string, resp *http.Response, out io.Writer) error {
-	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" {
-		return errors.New("expected a MagicKuma JSON response; check the proxy route")
-	}
-	const limit = 4 << 20
-	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
-	if err != nil {
-		return err
-	}
-	if len(b) > limit {
-		return errors.New("response exceeds 4 MiB")
-	}
-	if cmd == "publish" {
-		var receipt struct {
-			AcceptedAt time.Time `json:"acceptedAt"`
-			Changed    *bool     `json:"changed"`
-		}
-		if magic.Decode(b, &receipt) != nil || receipt.AcceptedAt.IsZero() || receipt.Changed == nil {
-			return errors.New("missing or invalid MagicKuma publication receipt")
-		}
-	} else {
-		var status struct {
-			Last     *time.Time        `json:"lastPublication"`
-			Stale    *bool             `json:"stale"`
-			Declared *int              `json:"declared"`
-			Pending  map[string]string `json:"pendingRetirement"`
-		}
-		if magic.Decode(b, &status) != nil || status.Last == nil || status.Stale == nil || status.Declared == nil || *status.Declared < 0 {
-			return errors.New("missing or invalid MagicKuma status")
-		}
-	}
-	_, err = out.Write(b)
-	return err
 }
 
 func newFile(path, value string) error {
