@@ -119,6 +119,9 @@ func supervise(ctx context.Context, file, program, work string, interval time.Du
 	}
 	var active *reader
 	var previous []byte
+	var pulse readerPulse
+	statusPath := filepath.Join(work, "status.json")
+	defer os.Remove(statusPath)
 	defer func() {
 		if active != nil {
 			active.stop()
@@ -151,11 +154,19 @@ func supervise(ctx context.Context, file, program, work string, interval time.Du
 					return e
 				}
 				previous = b
-				slog.Info("started reconciler with complete snapshot", "generation", fmt.Sprintf("%x", sha256.Sum256(b)), "pid", active.cmd.Process.Pid)
+				pulse = readerPulse{Digest: sha256.Sum256(b), Started: time.Now().Unix(), Starts: pulse.Starts + 1}
+				slog.Info("started reconciler with complete snapshot", "generation", fmt.Sprintf("%x", pulse.Digest), "pid", active.cmd.Process.Pid)
 			}
 		}
 		if e != nil {
 			slog.Error("snapshot unavailable", "error", e)
+		}
+		if active != nil {
+			pulse.Seen = time.Now().Unix()
+			data, _ := json.Marshal(pulse)
+			if err := atomicFile(statusPath, data, 0640); err != nil {
+				slog.Warn("reader status unavailable", "error", err)
+			}
 		}
 		select {
 		case <-ctx.Done():

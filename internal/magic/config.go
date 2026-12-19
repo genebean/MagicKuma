@@ -17,6 +17,7 @@ import (
 )
 
 type Config struct {
+	ReaderDir     string            `json:"readerDir,omitempty"`
 	Listen        string            `json:"listen"`
 	StateDir      string            `json:"stateDir"`
 	GeneratedFile string            `json:"generatedFile"`
@@ -47,6 +48,9 @@ func Load(path string) (Config, error) {
 	n, portErr := strconv.ParseUint(port, 10, 16)
 	if err != nil || portErr != nil || n == 0 || !net.ParseIP(host).IsLoopback() {
 		return c, errors.New("listen must be a loopback IP:port behind HTTPS")
+	}
+	if c.ReaderDir != "" && !filepath.IsAbs(c.ReaderDir) {
+		return c, errors.New("readerDir must be absolute")
 	}
 	if !filepath.IsAbs(c.StateDir) {
 		return c, errors.New("stateDir must be absolute")

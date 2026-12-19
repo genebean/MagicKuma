@@ -20,6 +20,7 @@ import (
 
 const usage = `magickuma - Distributed, declarative monitoring for Uptime Kuma
 
+  doctor         [-socket PATH] [-verbose] [-json]
   init           -config FILE (first installation or legacy upgrade)
   serve          -config FILE
   publish        -url HTTPS_ORIGIN -token-file FILE -manifest FILE
@@ -78,6 +79,8 @@ func run(ctx context.Context, args []string) error {
 	case "version":
 		fmt.Println(magic.Version)
 		return nil
+	case "doctor":
+		return doctor(ctx, fs, args, os.Stdout)
 	case "publish", "status":
 		return clientCommand(ctx, cmd, fs, args)
 	case "validate":

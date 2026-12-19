@@ -8,6 +8,7 @@ import (
 
 // Statistics contains process-wide operational data safe to expose to a scraper.
 type Statistics struct {
+	Reader                   *ReaderStatus
 	Declared, Stale, Pending int
 	GenerationFailures       uint64
 	GenerationPending        bool
@@ -18,6 +19,9 @@ func (s *Store) Statistics() Statistics {
 	defer s.mu.Unlock()
 	stats := Statistics{GenerationFailures: s.generationFailures, GenerationPending: s.dirty}
 	now := time.Now()
+	if s.c.ReaderDir != "" {
+		stats.Reader = s.readerStatus(now, s.exportCurrent())
+	}
 	for id, policy := range s.c.Clients {
 		if len(policy.TokenHashFiles) > 0 && (s.last[id].IsZero() || now.Sub(s.last[id]) > s.c.stale) {
 			stats.Stale++
@@ -42,6 +46,12 @@ func (a *API) metrics(w http.ResponseWriter, _ *http.Request) {
 	metric("counter", "auth_failures_total", "Requests with missing or invalid credentials.", a.authFailed.Load())
 	metric("counter", "policy_failures_total", "Requests rejected by schema or client policy.", a.policyFailed.Load())
 	metric("counter", "generation_failures_total", "Failed aggregate writes or reads during generation.", s.GenerationFailures)
+	if r := s.Reader; r != nil {
+		metric("gauge", "reader_up", "Recent supervisor heartbeat with an AutoKuma process.", flagValue(r.Up))
+		metric("gauge", "reader_current", "Reader started with the current export.", flagValue(r.Current))
+		metric("gauge", "reader_start_time_seconds", "Unix timestamp of the last observed child start.", r.Started)
+		metric("gauge", "reader_starts", "Child starts during the current supervisor lifetime including configuration changes.", r.Starts)
+	}
 	pending := 0
 	if s.GenerationPending {
 		pending = 1

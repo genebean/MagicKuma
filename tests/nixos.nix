@@ -124,6 +124,8 @@ pkgs.testers.runNixOSTest {
     original_id = server.succeed("kuma-fixture Original").strip()
     server.succeed("magickuma status --client web | grep OK")
     export = "/var/lib/magickuma-export/snapshot.json"
+    server.wait_until_succeeds("magickuma doctor --verbose")
+    server.succeed("curl -fsS http://127.0.0.1:8085/metrics | grep -x 'magickuma_reader_current 1'")
     server.succeed(f"rm {export}")
     server.wait_until_succeeds(f"grep -q Original {export}")
     server.succeed("systemctl kill --kill-whom=main --signal=KILL magickuma-reader.service")
@@ -145,8 +147,14 @@ pkgs.testers.runNixOSTest {
     next_stamp("systemctl restart nginx")
     client.succeed("systemctl stop nginx")
     next_stamp("systemctl start nginx")
+    server.succeed("systemctl stop magickuma-reader")
+    server.fail("magickuma doctor --json")
     client.succeed("/run/current-system/specialisation/changed/bin/switch-to-configuration test")
     server.wait_until_succeeds(f"grep -q Changed {record}")
+    server.succeed("systemctl restart uptime-kuma")
+    server.wait_until_succeeds("kuma-fixture Original")
+    server.succeed("systemctl start magickuma-reader")
+    server.wait_until_succeeds("magickuma doctor --verbose")
     server.wait_until_succeeds("kuma-fixture Changed")
     assert original_id == server.succeed("kuma-fixture Changed").strip()
     server.succeed("systemctl stop magickuma-server")
@@ -169,5 +177,13 @@ pkgs.testers.runNixOSTest {
     server.succeed("mv /var/lib/saved-state /var/lib/magickuma")
     server.succeed("systemctl start magickuma-server")
     server.wait_until_succeeds("magickuma status --all | grep OK")
+    # Restore only durable data from a cold backup. No export or runtime files.
+    server.succeed("systemctl stop magickuma-reader magickuma-server uptime-kuma")
+    server.succeed("cd /var/lib && tar -cf /tmp/cold.tar magickuma magickuma-autokuma private/uptime-kuma")
+    server.succeed("cd /var/lib && mkdir previous && mv magickuma magickuma-autokuma private/uptime-kuma magickuma-export previous/ && tar -xf /tmp/cold.tar")
+    server.succeed("systemctl start uptime-kuma magickuma-server magickuma-reader")
+    server.wait_until_succeeds("magickuma doctor --verbose")
+    server.wait_until_succeeds("kuma-fixture Changed")
+    assert original_id == server.succeed("kuma-fixture Changed").strip()
   '';
 }

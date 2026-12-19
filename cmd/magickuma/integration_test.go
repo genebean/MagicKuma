@@ -134,6 +134,9 @@ func TestOperatorLifecycle(t *testing.T) {
 		t.Fatal("socket permissions", err)
 	}
 	invoke(t, "status", "-all", "-socket", d.socket)
+	if err := run(t.Context(), []string{"doctor", "-socket", d.socket, "-json"}); !errors.Is(err, errUnhealthy) {
+		t.Fatal(err)
+	}
 	if !d.overview(t).Clients["web"].Stale {
 		t.Fatal("unpublished client appears fresh")
 	}
@@ -180,6 +183,7 @@ func TestOperatorLifecycle(t *testing.T) {
 	if got := d.overview(t); !got.Generated || !got.StorageOK || got.Clients["web"].Declared != 1 || got.Clients["web"].Stale {
 		t.Fatal(got)
 	}
+	invoke(t, "doctor", "-socket", d.socket, "-verbose")
 	d.configure(t, true, "other.example.org")
 	invoke(t, "validate", "-config", d.config)
 	c, err := magic.Load(d.config)
@@ -242,5 +246,24 @@ func TestUsageAndRejectedInput(t *testing.T) {
 		if err := run(t.Context(), strings.Fields(input)); err == nil {
 			t.Fatal(input)
 		}
+	}
+}
+
+func TestDoctorOutput(t *testing.T) {
+	r := magic.Overview{Reader: &magic.ReaderStatus{}, Clients: map[string]magic.ClientStatus{
+		"web": {Enabled: true, Status: magic.Status{Stale: true, Pending: map[string]string{"old": "removed"}}},
+	}}
+	var buf bytes.Buffer
+	if !errors.Is(diagnose(r, true, false, &buf), errUnhealthy) || !strings.Contains(buf.String(), "pause withdrawn") {
+		t.Fatal(buf.String())
+	}
+	buf.Reset()
+	if !errors.Is(diagnose(r, false, true, &buf), errUnhealthy) || !json.Valid(buf.Bytes()) {
+		t.Fatal(buf.String())
+	}
+	r.StorageOK, r.Generated, r.Reader.Up, r.Reader.Current = true, true, true, true
+	delete(r.Clients, "web")
+	if err := diagnose(r, false, false, io.Discard); err != nil {
+		t.Fatal(err)
 	}
 }

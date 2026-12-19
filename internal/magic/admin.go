@@ -49,6 +49,7 @@ type ClientStatus struct {
 }
 
 type Overview struct {
+	Reader    *ReaderStatus           `json:"reader,omitempty"`
 	Clients   map[string]ClientStatus `json:"clients"`
 	Generated bool                    `json:"generated"`
 	StorageOK bool                    `json:"storageOK"`
@@ -65,6 +66,7 @@ func (s *Store) overview(id string) Overview {
 		StorageOK: !s.storageFailed && s.checkWriter() == nil,
 		Version:   Version,
 	}
+	result.Reader = s.readerStatus(now, result.Generated)
 	add := func(name string) {
 		if id == "" || id == name {
 			result.Clients[name] = ClientStatus{Status: s.status(name, now), Enabled: len(s.c.Clients[name].TokenHashFiles) > 0}

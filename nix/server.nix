@@ -33,6 +33,7 @@ let
       }:${toString cfg.port}";
       stateDir = "/var/lib/magickuma";
       inherit (cfg) generatedFile staleAfter;
+      readerDir = if cfg.reconciler.enable then "/run/magickuma-reader" else "";
       clients = lib.mapAttrs (
         name: p:
         p
@@ -173,11 +174,11 @@ in
       environment.AUTOKUMA__DATA_PATH = "/var/lib/magickuma-autokuma";
       serviceConfig = {
         User = "magickuma-reader";
-        Group = "magickuma-reader";
+        Group = "magickuma";
         StateDirectory = "magickuma-autokuma";
         StateDirectoryMode = "0700";
         RuntimeDirectory = "magickuma-reader";
-        RuntimeDirectoryMode = "0700";
+        RuntimeDirectoryMode = "0750";
         WorkingDirectory = "/var/lib/magickuma-autokuma";
         EnvironmentFile = cfg.reconciler.environmentFile;
         ExecStart = lib.escapeShellArgs [
