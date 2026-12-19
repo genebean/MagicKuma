@@ -135,6 +135,16 @@ pkgs.testers.runNixOSTest {
     server.succeed("systemctl start magickuma-reader.service")
     server.wait_for_unit("magickuma-reader.service")
     server.wait_until_succeeds("magickuma status --all | grep STALE")
+    # Allocate a real pseudo-terminal. Plain pipes and JSON must stay clean.
+    def terminal(command):
+        return server.succeed(f"env -u NO_COLOR TERM=xterm ${pkgs.util-linux}/bin/script -q -c {shlex.quote(command)} /dev/null")
+    assert "\x1b[33mSTALE\x1b[0m" in terminal("magickuma status --all")
+    assert "\x1b[31mFAIL\x1b[0m" in terminal("magickuma doctor")
+    assert "\x1b[" not in terminal("NO_COLOR=1 magickuma status --all")
+    assert "\x1b[" not in terminal("TERM=dumb magickuma status --all")
+    assert "\x1b[" not in terminal("magickuma doctor --json")
+    assert "\x1b[" not in terminal("magickuma status --all --json")
+    assert "\x1b[" not in terminal("magickuma status --all | cat")
     server.fail("runuser -u nobody -- magickuma status --all")
     peer.start()
     client.start()
@@ -156,6 +166,7 @@ pkgs.testers.runNixOSTest {
     export = "/var/lib/magickuma-export/snapshot.json"
     server.wait_until_succeeds("magickuma doctor --verbose")
     server.succeed("curl -fsS http://127.0.0.1:8085/metrics | grep -x 'magickuma_reader_current 1'")
+    assert "\x1b[32mOK\x1b[0m" in terminal("magickuma doctor")
     server.succeed(f"rm {export}")
     server.wait_until_succeeds(f"grep -q Original {export}")
     server.succeed("systemctl kill --kill-whom=main --signal=KILL magickuma-reader.service")

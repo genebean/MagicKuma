@@ -108,6 +108,7 @@ func callAdmin(ctx context.Context, cmd, socket, client, monitor string, report 
 }
 
 func printOverview(out io.Writer, report magic.Overview) error {
+	colors := terminalColors(out)
 	w := tabwriter.NewWriter(out, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "CLIENT\tDECLARED\tLAST PUBLICATION (UTC)\tSTATUS")
 	names := slices.Sorted(maps.Keys(report.Clients))
@@ -119,15 +120,15 @@ func printOverview(out io.Writer, report magic.Overview) error {
 		}
 		var flags []string
 		if !c.Enabled {
-			flags = append(flags, "PUBLISHING DISABLED")
+			flags = append(flags, label(colors, yellow, "PUBLISHING DISABLED"))
 		} else if c.Stale {
-			flags = append(flags, "STALE")
+			flags = append(flags, label(colors, yellow, "STALE"))
 		}
 		if len(c.Pending) > 0 {
-			flags = append(flags, "RETIREMENT REQUIRED")
+			flags = append(flags, label(colors, red, "RETIREMENT REQUIRED"))
 		}
 		if len(flags) == 0 {
-			flags = append(flags, "OK")
+			flags = append(flags, label(colors, green, "OK"))
 		}
 		fmt.Fprintf(w, "%s\t%d\t%s\t%s\n", name, c.Declared, stamp, strings.Join(flags, ", "))
 	}

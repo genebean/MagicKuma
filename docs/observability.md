@@ -2,6 +2,8 @@
 
 Start on the receiver with `sudo magickuma doctor --verbose`. Exit 0 means the configured checks passed. Exit 1 indicates an unhealthy check or a connection failure. Exit 2 indicates incorrect arguments. Use `--json` for automation. The command reads the local administration socket. It never changes state. Check actual monitor results in Kuma separately.
 
+Local doctor and status reports use colored labels on interactive terminals. All meanings are also written out. Set `NO_COLOR=1` to disable styling. JSON, redirected files, pipes and service logs stay plain. Remote status always returns JSON.
+
 ## Grafana
 
 1. Add a Grafana **Prometheus** data source for each backend you use. Point it at Prometheus or at the [VictoriaMetrics Prometheus endpoint](https://docs.victoriametrics.com/victoriametrics/integrations/grafana/). Use the built-in Prometheus plugin for both.

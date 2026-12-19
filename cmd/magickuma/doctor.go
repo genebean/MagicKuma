@@ -66,10 +66,11 @@ func diagnose(r magic.Overview, verbose, machine bool, out io.Writer) error {
 			return err
 		}
 	} else {
+		colors := terminalColors(out)
 		for _, c := range checks {
-			state := "OK"
+			state := label(colors, green, "OK")
 			if !c.OK {
-				state = "FAIL"
+				state = label(colors, red, "FAIL")
 			}
 			fmt.Fprintln(out, state, c.Name)
 			if verbose && !c.OK {
@@ -77,7 +78,7 @@ func diagnose(r magic.Overview, verbose, machine bool, out io.Writer) error {
 			}
 		}
 		if r.Reader == nil {
-			fmt.Fprintln(out, "SKIP Reader reporting is not configured")
+			fmt.Fprintln(out, label(colors, yellow, "SKIP"), "Reader reporting is not configured")
 		}
 		fmt.Fprintln(out, "Verify check results in Uptime Kuma.")
 	}
