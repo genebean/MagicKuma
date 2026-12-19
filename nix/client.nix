@@ -16,13 +16,18 @@ in {
   };
   options.services.magickuma.client = {
     enable = lib.mkEnableOption "MagicKuma snapshot publication";
-    package = mkOption { type = types.package; default = self.packages.${pkgs.stdenv.hostPlatform.system}.default; };
+    package = mkOption {
+      type = types.package;
+      default = self.packages.${pkgs.stdenv.hostPlatform.system}.default;
+      defaultText = lib.literalExpression "inputs.magickuma.packages.\${system}.default";
+      description = "MagicKuma CLI and service executable.";
+    };
     url = mkOption { type = types.strMatching "https://[^/]+/?"; description = "Receiver HTTPS origin."; };
     tokenFile = mkOption { type = types.str; description = "Absolute path to the runtime token."; };
-    interval = mkOption { type = types.str; default = "15min"; };
-    jitter = mkOption { type = types.str; default = "90s"; };
-    retryDelay = mkOption { type = types.str; default = "1min"; };
-    triggerServices = mkOption { type = types.listOf (types.strMatching "[a-zA-Z0-9_@.-]+[.]service"); default = []; };
+    interval = mkOption { type = types.str; default = "15min"; description = "Systemd timer interval after each publication."; example = "10min"; };
+    jitter = mkOption { type = types.str; default = "90s"; description = "Maximum random timer delay to spread requests across hosts."; example = "30s"; };
+    retryDelay = mkOption { type = types.str; default = "1min"; description = "Retry delay for transient publication errors."; example = "2min"; };
+    triggerServices = mkOption { type = types.listOf (types.strMatching "[a-zA-Z0-9_@.-]+[.]service"); default = []; description = "Queue a non-blocking publication after these units start or restart."; example = [ "nginx.service" ]; };
   };
   config = lib.mkIf cfg.enable {
     assertions = [{ assertion = lib.hasPrefix "/" cfg.tokenFile && !(lib.hasPrefix "/nix/store/" cfg.tokenFile);
