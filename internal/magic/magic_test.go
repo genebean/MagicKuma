@@ -54,6 +54,9 @@ func fixture(t *testing.T) (Config, string, string) {
 	if c.Authenticate(tokens[0]) != "web" || c.Authenticate(tokens[1]) != "web" || c.Authenticate(tokens[2]) != "other" || c.Authenticate("incorrect") != "" {
 		t.Fatal("rotation or isolation failed")
 	}
+	if err := Initialize(c); err != nil {
+		t.Fatal(err)
+	}
 	return c, tokens[0], f
 }
 

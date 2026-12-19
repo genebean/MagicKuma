@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,6 +23,7 @@ import (
 
 const usage = `magickuma - Distributed, declarative monitoring for Uptime Kuma
 
+  init           -config FILE (first installation or legacy upgrade)
   serve          -config FILE
   publish        -url HTTPS_ORIGIN -token-file FILE -manifest FILE
   validate       -manifest FILE
@@ -79,9 +81,9 @@ func run(ctx context.Context, args []string) error {
 	case "version":
 		fmt.Println(magic.Version)
 		return nil
-	case "serve", "inspect", "decommission", "ack-retired":
+	case "init", "serve", "inspect", "decommission", "ack-retired":
 		opt(&conf, "config", "native server JSON")
-		if cmd != "serve" {
+		if cmd != "serve" && cmd != "init" {
 			opt(&client, "client", "authenticated namespace")
 		}
 		if cmd == "ack-retired" {
@@ -165,14 +167,17 @@ func run(ctx context.Context, args []string) error {
 		}
 		return json.NewEncoder(os.Stdout).Encode(status)
 	}
+	if cmd == "init" {
+		return magic.Initialize(c)
+	}
+	if cmd != "serve" {
+		return magic.OfflineAdmin(c, cmd, client, monitor)
+	}
 	s, err := magic.Open(c)
 	if err != nil {
 		return err
 	}
 	defer s.Close()
-	if cmd != "serve" {
-		return s.Admin(cmd, client, monitor)
-	}
 	a := magic.API{Config: c, Store: s}
 	server := http.Server{Addr: c.Listen, Handler: a.Handler(), ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, WriteTimeout: 30 * time.Second, IdleTimeout: 60 * time.Second, MaxHeaderBytes: 16 << 10}
 	done := make(chan error, 1)
@@ -230,8 +235,44 @@ func request(ctx context.Context, cmd, origin, tokenFile string, data []byte) er
 		}
 		return err
 	}
-	_, e = io.Copy(os.Stdout, io.LimitReader(resp.Body, 1<<20))
-	return e
+	return printResponse(cmd, resp, os.Stdout)
+}
+
+// A reverse proxy may return an HTML login page with HTTP 200.
+func printResponse(cmd string, resp *http.Response, out io.Writer) error {
+	media, _, err := mime.ParseMediaType(resp.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" {
+		return errors.New("expected a MagicKuma JSON response; check the proxy route")
+	}
+	const limit = 4 << 20
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return err
+	}
+	if len(b) > limit {
+		return errors.New("response exceeds 4 MiB")
+	}
+	if cmd == "publish" {
+		var receipt struct {
+			AcceptedAt time.Time `json:"acceptedAt"`
+			Changed    *bool     `json:"changed"`
+		}
+		if magic.Decode(b, &receipt) != nil || receipt.AcceptedAt.IsZero() || receipt.Changed == nil {
+			return errors.New("missing or invalid MagicKuma publication receipt")
+		}
+	} else {
+		var status struct {
+			Last     *time.Time        `json:"lastPublication"`
+			Stale    *bool             `json:"stale"`
+			Declared *int              `json:"declared"`
+			Pending  map[string]string `json:"pendingRetirement"`
+		}
+		if magic.Decode(b, &status) != nil || status.Last == nil || status.Stale == nil || status.Declared == nil || *status.Declared < 0 {
+			return errors.New("missing or invalid MagicKuma status")
+		}
+	}
+	_, err = out.Write(b)
+	return err
 }
 
 func newFile(path, value string) error {

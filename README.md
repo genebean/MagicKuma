@@ -10,15 +10,17 @@ MagicKuma accepts HTTPS snapshots. AutoKuma synchronizes the definitions into Up
 
 ## Try it
 
-From a checkout with Go installed, run the following commands. The first two build the CLI and validate a sample monitor locally. The third creates the publisher token and its receiver-side hash in the current directory.
+From a checkout with Go installed, run the following commands. The first two build the CLI and validate a sample monitor locally. The third creates the publisher token and its receiver-side hash in a private directory outside the checkout.
 
 ```sh
 go build -o magickuma ./cmd/magickuma
 ./magickuma validate -manifest examples/monitors.json
-./magickuma token generate -token-file web.token -hash-file web.sha256
+secrets=$(mktemp -d)
+./magickuma token generate -token-file "$secrets/web.token" -hash-file "$secrets/web.sha256"
+printf 'Credential directory: %s\n' "$secrets"
 ```
 
-Configure a loopback receiver behind HTTPS, then publish using the token file. AutoKuma 2.0.0 and Uptime Kuma 2.5.12 have been tested together with a disposable Linux instance. An empty publication withdraws the declaration and flags the running check for explicit retirement, preserving its history.
+Initialize storage once with `magickuma init -config /etc/magickuma/server.json` or `sudo systemctl start magickuma-init.service` on NixOS. Configure a loopback receiver behind HTTPS, then publish using the token file. AutoKuma 2.0.0 and Uptime Kuma 2.5.12 have been tested together with a disposable Linux instance. An empty publication withdraws the declaration and flags the running check for explicit retirement, preserving its history.
 
 - [Standalone setup, supported checks, rotation and retirement](docs/operations.md)
 - [Example server configuration](examples/server.json)

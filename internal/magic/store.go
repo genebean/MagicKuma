@@ -42,6 +42,7 @@ type Store struct {
 	lock               *os.File
 	records            map[string]record
 	last               map[string]time.Time
+	snapshot           []byte
 	dirty              bool
 }
 
@@ -83,11 +84,67 @@ func syncDir(dir string) error {
 	return d.Sync()
 }
 
-func Open(c Config) (*Store, error) {
-	for _, d := range []string{c.StateDir, filepath.Join(c.StateDir, "manifests"), filepath.Join(c.StateDir, "metadata"), filepath.Dir(c.GeneratedFile)} {
-		if e := ensureOwnedDirectory(d); e != nil {
-			return nil, e
+const marker = "magickuma-state-v1"
+
+// Initialize is the only operation allowed to create authoritative storage.
+// An explicit upgrade also preserves manifests from the pre-marker format.
+func Initialize(c Config) error {
+	if err := ensureOwnedDirectory(c.StateDir); err != nil {
+		return err
+	}
+	manifestDir := filepath.Join(c.StateDir, "manifests")
+	entries, err := os.ReadDir(manifestDir)
+	if err != nil && !os.IsNotExist(err) {
+		return err
+	}
+	if _, err := os.Stat(filepath.Join(c.StateDir, marker)); err == nil {
+		return errors.New("already initialized; restore missing files from backup")
+	} else if !os.IsNotExist(err) {
+		return err
+	}
+	if len(entries) == 0 {
+		if _, err := os.Lstat(c.GeneratedFile); !os.IsNotExist(err) {
+			return errors.New("existing export without manifests; check mounts and restore state")
 		}
+	}
+	for _, name := range []string{"manifests", "metadata"} {
+		if err := ensureOwnedDirectory(filepath.Join(c.StateDir, name)); err != nil {
+			return err
+		}
+	}
+	lock, err := os.OpenFile(filepath.Join(c.StateDir, "writer.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return err
+	}
+	if _, err := loadRecords(c); err != nil {
+		return err
+	}
+	return atomicFile(filepath.Join(c.StateDir, marker), []byte(marker+"\n"), 0600)
+}
+
+func checkStorage(c Config) error {
+	data, err := os.ReadFile(filepath.Join(c.StateDir, marker))
+	if err != nil || string(data) != marker+"\n" {
+		return errors.New("state unavailable: check mounts and backups; run init only on first installation or upgrade")
+	}
+	for _, d := range []string{c.StateDir, filepath.Join(c.StateDir, "manifests"), filepath.Join(c.StateDir, "metadata")} {
+		if err := checkOwnedDirectory(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func Open(c Config) (*Store, error) {
+	if err := checkStorage(c); err != nil {
+		return nil, err
+	}
+	if err := ensureOwnedDirectory(filepath.Dir(c.GeneratedFile)); err != nil {
+		return nil, err
 	}
 	stateDir, err := filepath.EvalSymlinks(c.StateDir)
 	if err != nil {
@@ -103,7 +160,7 @@ func Open(c Config) (*Store, error) {
 	if e := syncDir(c.StateDir); e != nil {
 		return nil, e
 	}
-	lock, e := os.OpenFile(filepath.Join(c.StateDir, "writer.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, e := os.OpenFile(filepath.Join(c.StateDir, "writer.lock"), os.O_RDWR, 0600)
 	if e != nil {
 		return nil, e
 	}
@@ -176,62 +233,87 @@ func Inspect(c Config, id string, now time.Time) (Status, error) {
 	return recordStatus(r, last, now, c.stale), nil
 }
 
-func (s *Store) restore() error {
-	entries, err := os.ReadDir(filepath.Join(s.c.StateDir, "manifests"))
+// Read every source before mutating policy or publishing derived data.
+func loadRecords(c Config) (map[string]record, error) {
+	entries, err := os.ReadDir(filepath.Join(c.StateDir, "manifests"))
 	if err != nil {
-		return err
+		return nil, err
 	}
+	records := make(map[string]record)
 	for _, entry := range entries {
 		if strings.HasPrefix(entry.Name(), ".pending-") {
 			continue
 		}
 		id := strings.TrimSuffix(entry.Name(), ".json")
 		if !idPattern.MatchString(id) || entry.Name() != id+".json" || !entry.Type().IsRegular() {
-			return errors.New("unexpected file in manifests")
+			return nil, errors.New("unexpected file in manifests")
 		}
-		r, err := readRecord(s.c.StateDir, id)
+		r, err := readRecord(c.StateDir, id)
 		if err != nil {
-			return err
+			return nil, err
 		}
-		p, configured := s.c.Clients[id]
-		changed := false
-		count := len(r.Pending)
-		for key := range r.Manifest.Monitors {
-			if _, pending := r.Pending[key]; !pending {
-				count++
-			}
+		records[id] = r
+	}
+	return records, nil
+}
+
+func applyPolicy(id string, r record, clients map[string]Policy) (bool, error) {
+	p, configured := clients[id]
+	changed := false
+	count := len(r.Pending)
+	for key := range r.Manifest.Monitors {
+		if _, pending := r.Pending[key]; !pending {
+			count++
 		}
-		for key, m := range r.Manifest.Monitors {
-			if !idPattern.MatchString(key) || m == nil || m["type"] != r.Types[key] {
-				return fmt.Errorf("inconsistent identity in %s", id)
-			}
-			reason := ""
-			switch {
-			case !configured:
-				reason = "client missing from policy"
-			case count > p.MaxMonitors:
-				reason = "quota reduced"
-			default:
-				if e := p.monitor(key, m); e != nil {
-					reason = e.Error()
-				}
-			}
-			if reason != "" && r.Pending[key] == "" {
-				r.Pending[key] = reason
-				changed = true
-			}
+	}
+	for key, m := range r.Manifest.Monitors {
+		if !idPattern.MatchString(key) || m == nil || m["type"] != r.Types[key] {
+			return false, fmt.Errorf("inconsistent identity in %s", id)
 		}
-		if changed {
-			if err := s.save(id, r); err != nil {
-				return err
+		reason := ""
+		switch {
+		case !configured:
+			reason = "client missing from policy"
+		case count > p.MaxMonitors:
+			reason = "quota reduced"
+		default:
+			if e := p.monitor(key, m); e != nil {
+				reason = e.Error()
 			}
 		}
-		s.records[id] = r
+		if reason != "" && r.Pending[key] == "" {
+			r.Pending[key] = reason
+			changed = true
+		}
+	}
+	return changed, nil
+}
+
+func (s *Store) restore() error {
+	records, err := loadRecords(s.c)
+	if err != nil {
+		return err
+	}
+	var changed []string
+	for id, r := range records {
 		s.last[id], err = readPublication(s.c.StateDir, id, r.ChangedAt)
 		if err != nil {
 			return err
 		}
+		update, err := applyPolicy(id, r, s.c.Clients)
+		if err != nil {
+			return err
+		}
+		if update {
+			changed = append(changed, id)
+		}
 	}
+	for _, id := range changed {
+		if err := s.save(id, records[id]); err != nil {
+			return err
+		}
+	}
+	s.records = records
 	return s.render()
 }
 
@@ -253,6 +335,10 @@ func (s *Store) Publish(id string, m Manifest, now time.Time) (Receipt, error) {
 	defer s.mu.Unlock()
 	if s.fenced {
 		return Receipt{}, errUncertain
+	}
+	if err := checkStorage(s.c); err != nil {
+		s.fenced = true
+		return Receipt{}, err
 	}
 	if now.Before(s.last[id]) {
 		now = s.last[id]
@@ -329,23 +415,28 @@ func (s *Store) render() (err error) {
 	defer func() {
 		if err != nil {
 			s.generationFailures++
+			s.dirty = true
 		}
 	}()
-	out := map[string]Monitor{}
-	for client, r := range s.records {
-		for id, m := range r.Manifest.Monitors {
-			if r.Pending[id] == "" {
-				item := maps.Clone(m)
-				item["retry_interval"] = m["interval"]
-				item["description"] = "Managed by MagicKuma: " + client + "/" + id
-				out[client+"."+id] = item
+	if s.dirty || s.snapshot == nil {
+		out := map[string]Monitor{}
+		for client, r := range s.records {
+			for id, m := range r.Manifest.Monitors {
+				if r.Pending[id] == "" {
+					item := maps.Clone(m)
+					item["retry_interval"] = m["interval"]
+					item["description"] = "Managed by MagicKuma: " + client + "/" + id
+					out[client+"."+id] = item
+				}
 			}
 		}
+		b, e := json.Marshal(out)
+		if e != nil {
+			return e
+		}
+		s.snapshot = b
 	}
-	b, e := json.Marshal(out)
-	if e != nil {
-		return e
-	}
+	b := s.snapshot
 	old, e := os.ReadFile(s.c.GeneratedFile)
 	if e == nil && bytes.Equal(old, b) {
 		s.dirty = false
@@ -364,10 +455,14 @@ func (s *Store) render() (err error) {
 func (s *Store) Retry() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.dirty {
-		return s.render()
+	if s.fenced {
+		return errUncertain
 	}
-	return nil
+	if err := checkStorage(s.c); err != nil {
+		s.fenced = true
+		return err
+	}
+	return s.render()
 }
 
 func (s *Store) status(id string, now time.Time) Status {
@@ -387,7 +482,11 @@ func (s *Store) Status(id string, now time.Time) Status {
 func (s *Store) Ready() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.dirty || s.fenced || s.storageFailed {
+	if s.dirty || s.fenced || s.storageFailed || checkStorage(s.c) != nil {
+		return false
+	}
+	data, err := os.ReadFile(s.c.GeneratedFile)
+	if err != nil || !bytes.Equal(data, s.snapshot) {
 		return false
 	}
 	for _, r := range s.records {
@@ -398,12 +497,57 @@ func (s *Store) Ready() bool {
 	return true
 }
 
-// Admin runs with the receiver stopped and the same exclusive writer lock.
+// OfflineAdmin changes only the selected record. The next receiver startup
+// revalidates policy and generates the complete export with its real config.
+func OfflineAdmin(c Config, action, id, key string) error {
+	if !idPattern.MatchString(id) {
+		return errors.New("invalid client ID")
+	}
+	if err := checkStorage(c); err != nil {
+		return err
+	}
+	lock, err := os.OpenFile(filepath.Join(c.StateDir, "writer.lock"), os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return errors.New("receiver running; use the local socket")
+	}
+	r, err := readRecord(c.StateDir, id)
+	if err != nil {
+		return err
+	}
+	s := Store{c: c, records: map[string]record{id: r}}
+	return s.changeRecord(action, id, key)
+}
+
 func (s *Store) Admin(action, id, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.fenced {
+		return errUncertain
+	}
+	if err := checkStorage(s.c); err != nil {
+		return err
+	}
+	if err := s.changeRecord(action, id, key); err != nil {
+		return err
+	}
+	s.dirty = true
+	if err := s.render(); err != nil {
+		slog.Error("generation pending", "error", err)
+	}
+	return nil
+}
+
+func (s *Store) changeRecord(action, id, key string) error {
 	r, ok := s.records[id]
 	if !ok {
 		return errors.New("unknown persisted client")
 	}
+	r.Pending = maps.Clone(r.Pending)
+	r.Manifest.Monitors = maps.Clone(r.Manifest.Monitors)
 	switch action {
 	case "decommission":
 		if len(s.c.Clients[id].TokenHashFiles) > 0 {
@@ -423,9 +567,11 @@ func (s *Store) Admin(action, id, key string) error {
 		return errors.New("unknown admin operation")
 	}
 	if e := s.save(id, r); e != nil {
+		if errors.Is(e, errUncertain) {
+			s.fenced = true
+		}
 		return e
 	}
 	s.records[id] = r
-	s.dirty = true
-	return s.render()
+	return nil
 }
