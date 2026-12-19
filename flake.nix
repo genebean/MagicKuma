@@ -52,6 +52,17 @@
         }
       );
       devShells = each (system: {
+        metrics =
+          with nixpkgs.legacyPackages.${system};
+          mkShell {
+            packages = [
+              go
+              prometheus
+              prometheus.cli
+              victoriametrics
+              (python3.withPackages (p: [ p.pyyaml ]))
+            ];
+          };
         default = nixpkgs.legacyPackages.${system}.mkShell {
           packages = [ nixpkgs.legacyPackages.${system}.go ];
         };

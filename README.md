@@ -45,4 +45,6 @@ Apache-2.0. This repository is under development.
 
 ## Monitor MagicKuma itself
 
+Run `sudo magickuma doctor --verbose` on the receiver. See [Grafana dashboards, Prometheus and VictoriaMetrics alerts, and VictoriaLogs queries](docs/observability.md).
+
 Keep the receiver's health and readiness checks in central AutoKuma configuration or create them directly in Uptime Kuma. They use the real HTTPS endpoint without a publishing credential. An optional freshness probe detects missed publications. [Central monitor examples](examples/central-monitors) · [Probe meanings and proxy configuration](docs/operations.md#monitor-the-receiver-from-uptime-kuma)

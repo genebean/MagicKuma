@@ -9,6 +9,7 @@ import (
 // Statistics contains process-wide operational data safe to expose to a scraper.
 type Statistics struct {
 	Reader                   *ReaderStatus
+	StorageOK                bool
 	Declared, Stale, Pending int
 	GenerationFailures       uint64
 	GenerationPending        bool
@@ -17,10 +18,10 @@ type Statistics struct {
 func (s *Store) Statistics() Statistics {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	stats := Statistics{GenerationFailures: s.generationFailures, GenerationPending: s.dirty}
+	stats := Statistics{GenerationFailures: s.generationFailures, GenerationPending: !s.exportCurrent(), StorageOK: !s.storageFailed && s.checkWriter() == nil}
 	now := time.Now()
 	if s.c.ReaderDir != "" {
-		stats.Reader = s.readerStatus(now, s.exportCurrent())
+		stats.Reader = s.readerStatus(now, !stats.GenerationPending)
 	}
 	for id, policy := range s.c.Clients {
 		if len(policy.TokenHashFiles) > 0 && (s.last[id].IsZero() || now.Sub(s.last[id]) > s.c.stale) {
@@ -46,6 +47,8 @@ func (a *API) metrics(w http.ResponseWriter, _ *http.Request) {
 	metric("counter", "auth_failures_total", "Requests with missing or invalid credentials.", a.authFailed.Load())
 	metric("counter", "policy_failures_total", "Requests rejected by schema or client policy.", a.policyFailed.Load())
 	metric("counter", "generation_failures_total", "Failed aggregate writes or reads during generation.", s.GenerationFailures)
+	metric("gauge", "storage_ok", "Receiver storage checks passed.", flagValue(s.StorageOK))
+	metric("gauge", "ready", "Local storage, export and retirements are clear.", flagValue(s.StorageOK && !s.GenerationPending && s.Pending == 0))
 	if r := s.Reader; r != nil {
 		metric("gauge", "reader_up", "Recent supervisor heartbeat with an AutoKuma process.", flagValue(r.Up))
 		metric("gauge", "reader_current", "Reader started with the current export.", flagValue(r.Current))
