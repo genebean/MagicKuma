@@ -51,11 +51,7 @@ func (s *Store) render() (err error) {
 func (s *Store) Retry() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.fenced {
-		return errUncertain
-	}
-	if err := checkStorage(s.c); err != nil {
-		s.fenced = true
+	if err := s.checkWriter(); err != nil {
 		return err
 	}
 	return s.render()

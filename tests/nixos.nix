@@ -156,6 +156,12 @@ pkgs.testers.runNixOSTest {
     server.succeed("systemctl restart magickuma-server")
     server.wait_until_succeeds(f"grep -q Changed {export}")
     server.succeed("systemctl stop magickuma-server")
+    # A single missing client must not be mistaken for an empty publication.
+    server.succeed(f"mv {record} /var/lib/saved-web.json")
+    server.fail("systemctl start magickuma-validate.service")
+    server.succeed(f"grep -q Changed {export}")
+    server.succeed(f"mv /var/lib/saved-web.json {record}")
+    server.succeed("systemctl start magickuma-validate.service")
     server.succeed("mv /var/lib/magickuma /var/lib/saved-state")
     server.succeed("systemctl start magickuma-server")
     server.fail("systemctl is-active magickuma-server")

@@ -140,3 +140,73 @@ func TestAdoptLegacyState(t *testing.T) {
 		t.Fatal(status, err)
 	}
 }
+
+func TestMissingClientPreservesWholeExport(t *testing.T) {
+	c, s := populated(t)
+	before := readBytes(t, c.GeneratedFile)
+	path := s.path("manifests", "web")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if s.Ready() || s.overview("").StorageOK || s.Retry() == nil {
+		t.Fatal("missing client did not degrade receiver")
+	}
+	if _, err := s.Publish("other", manifest(t, ""), time.Now()); err == nil {
+		t.Fatal("accepted update with a missing client")
+	}
+	if _, err := Preview(c); err == nil {
+		t.Fatal("preview hid a missing client")
+	}
+	s.Close()
+	if reopened, err := Open(c); err == nil {
+		reopened.Close()
+		t.Fatal("restarted after partial storage loss")
+	}
+	if !bytes.Equal(before, readBytes(t, c.GeneratedFile)) {
+		t.Fatal("lost last good export")
+	}
+}
+
+func TestInventoryRecovery(t *testing.T) {
+	c, s := populated(t)
+	s.Close()
+	path := filepath.Join(c.StateDir, marker)
+	expected := readBytes(t, path)
+	// Simulate a crash after committing web but before updating the list.
+	if err := os.WriteFile(path, []byte(marker+"\nother\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	reopened, err := Open(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	if !bytes.Equal(expected, readBytes(t, path)) || !reopened.Ready() {
+		t.Fatal("did not recover the first publication")
+	}
+	if err := os.WriteFile(path, []byte(marker+"\n../invalid\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if reopened.Ready() {
+		t.Fatal("accepted invalid inventory")
+	}
+}
+
+func TestReplacedLockStopsOldWriter(t *testing.T) {
+	c, s := populated(t)
+	path := filepath.Join(c.StateDir, "writer.lock")
+	if err := atomicFile(path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	newWriter, err := Open(c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer newWriter.Close()
+	if !newWriter.Ready() || s.Ready() || s.Retry() == nil {
+		t.Fatal("wrong writer active")
+	}
+	if _, err := s.Publish("web", manifest(t, ""), time.Now()); err == nil {
+		t.Fatal("old writer changed state")
+	}
+}

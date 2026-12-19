@@ -27,7 +27,7 @@ type Status struct {
 	Pending         map[string]string `json:"pendingRetirement,omitempty"`
 }
 
-var errUncertain = errors.New("rename committed but directory sync failed; restart receiver")
+var errUncertain = errors.New("writer stopped after storage uncertainty; verify state and restart receiver")
 
 type Store struct {
 	fenced             bool
@@ -66,6 +66,9 @@ func (s *Store) restore() error {
 			return err
 		}
 	}
+	if err := writeInventory(s.c, records); err != nil {
+		return err
+	}
 	s.records = records
 	return s.render()
 }
@@ -78,11 +81,7 @@ type Receipt struct {
 func (s *Store) Publish(id string, m Manifest, now time.Time) (Receipt, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.fenced {
-		return Receipt{}, errUncertain
-	}
-	if err := checkStorage(s.c); err != nil {
-		s.fenced = true
+	if err := s.checkWriter(); err != nil {
 		return Receipt{}, err
 	}
 	if now.Before(s.last[id]) {
@@ -95,7 +94,7 @@ func (s *Store) Publish(id string, m Manifest, now time.Time) (Receipt, error) {
 	if err := p.Validate(m); err != nil {
 		return Receipt{}, err
 	}
-	old := s.records[id]
+	old, known := s.records[id]
 	for key, item := range m.Monitors {
 		if old.Pending[key] != "" {
 			return Receipt{}, invalid("monitors."+key, "awaiting administrative retirement")
@@ -146,6 +145,14 @@ func (s *Store) Publish(id string, m Manifest, now time.Time) (Receipt, error) {
 		}
 		return Receipt{}, e
 	}
+	if !known {
+		records := maps.Clone(s.records)
+		records[id] = r
+		if err := writeInventory(s.c, records); err != nil {
+			s.fenced = true
+			return Receipt{}, errors.Join(errUncertain, err)
+		}
+	}
 	s.records[id] = r
 	s.last[id] = now
 	s.storageFailed = false
@@ -173,7 +180,7 @@ func (s *Store) Status(id string, now time.Time) Status {
 func (s *Store) Ready() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.fenced || s.storageFailed || checkStorage(s.c) != nil {
+	if s.storageFailed || s.checkWriter() != nil {
 		return false
 	}
 	if !s.exportCurrent() {
