@@ -32,6 +32,8 @@ async function main() {
     await call("setup", "operator", password);
     return;
   }
+  const history = new Map();
+  socket.on("heartbeatList", (id, samples) => history.set(String(id), samples));
   const list = once(socket, "monitorList");
   await call("login", { username: "operator", password });
   const [monitors] = await list;
@@ -43,7 +45,13 @@ async function main() {
   assert.equal(monitor.name, name);
   assert.equal(monitor.url, "http://127.0.0.1:8085/healthz");
   assert.equal(monitor.maxredirects, 0);
-  console.log(monitor.id);
+  // Require the oldest sample to survive both an edit and a cold restore.
+  while (!history.has(String(match.id))) {
+    await once(socket, "heartbeatList");
+  }
+  const samples = history.get(String(match.id));
+  assert.ok(samples.length && samples[0].time, "Waiting for monitor history");
+  console.log(JSON.stringify([monitor.id, samples[0].time]));
 }
 
 const timeout = setTimeout(() => process.exit(1), 12000);

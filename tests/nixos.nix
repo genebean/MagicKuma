@@ -1,7 +1,6 @@
 { pkgs, self }:
-pkgs.testers.runNixOSTest {
-  name = "magickuma-publication";
-  nodes.server = { config, pkgs, ... }: {
+let
+  receiver = { config, pkgs, ... }: {
     environment.etc."mk-preview".source = config.system.build.magickumaPreview;
     imports = [ self.nixosModules.server ];
     services.uptime-kuma.enable = true;
@@ -18,6 +17,12 @@ pkgs.testers.runNixOSTest {
         environmentFile = "/run/mk-test/reader.env";
       };
       enable = true;
+      clients.peer = {
+        tokenHashFiles = [ "/run/mk-test/peer" ];
+        allowedMonitorTypes = [ "http" ];
+        allowedNetworks = [ "127.0.0.1/32" ];
+        allowedPorts = [ 8085 ];
+      };
       clients.web = {
         tokenHashFiles = [
           "/run/mk-test/hash"
@@ -50,6 +55,7 @@ pkgs.testers.runNixOSTest {
       script = ''
         install -d -m 0750 -g nginx /run/mk-test
         umask 077
+        printf '%s' 'vm-peer-token' | ${pkgs.coreutils}/bin/sha256sum | cut -d' ' -f1 > /run/mk-test/peer
         printf '%s' 'vm-only-test-token' | ${pkgs.coreutils}/bin/sha256sum | cut -d' ' -f1 > /run/mk-test/hash
         printf '%s' 'vm-rotated-token' | ${pkgs.coreutils}/bin/sha256sum | cut -d' ' -f1 > /run/mk-test/second
         ${pkgs.openssl}/bin/openssl rand -hex 32 > /run/mk-test/password
@@ -66,6 +72,26 @@ pkgs.testers.runNixOSTest {
         chmod 0640 /run/mk-test/{cert,key}.pem
       '';
     };
+  };
+in
+pkgs.testers.runNixOSTest {
+  name = "magickuma-publication";
+  nodes.server = receiver;
+  nodes.restored = receiver;
+  nodes.peer = {
+    imports = [ self.nixosModules.client ];
+    services.magickuma.client = {
+      enable = true;
+      url = "https://server";
+      tokenFile = "/run/peer.token";
+      retryDelay = "2s";
+    };
+    monitoring.magickuma.monitors.health = {
+      type = "http";
+      name = "Peer";
+      url = "http://127.0.0.1:8085/readyz";
+    };
+    systemd.services.magickuma-publish.environment.SSL_CERT_FILE = "/run/test-ca.pem";
   };
   nodes.client = { pkgs, lib, ... }: {
     imports = [ self.nixosModules.client ];
@@ -110,10 +136,14 @@ pkgs.testers.runNixOSTest {
     server.wait_for_unit("magickuma-reader.service")
     server.wait_until_succeeds("magickuma status --all | grep STALE")
     server.fail("runuser -u nobody -- magickuma status --all")
+    peer.start()
     client.start()
     client.wait_for_unit("multi-user.target")
     cert = base64.b64encode(server.succeed("cat /run/mk-test/cert.pem").encode()).decode()
     client.succeed(f"echo {cert} | base64 -d > /run/test-ca.pem; printf vm-only-test-token > /run/web.token")
+    peer.wait_for_unit("multi-user.target")
+    peer.succeed(f"echo {cert} | base64 -d > /run/test-ca.pem; printf vm-peer-token > /run/peer.token")
+    server.wait_until_succeeds("grep -q Peer /var/lib/magickuma/manifests/peer.json")
     record = "/var/lib/magickuma/manifests/web.json"
     stamp = "/var/lib/magickuma/metadata/web.json"
     # Boot activation queued the oneshot, whose retries now see the credentials.
@@ -121,7 +151,7 @@ pkgs.testers.runNixOSTest {
     server.wait_until_succeeds(f"test -s {stamp}")
     client.succeed("systemctl stop magickuma-publish.timer")
     server.wait_until_succeeds("kuma-fixture Original")
-    original_id = server.succeed("kuma-fixture Original").strip()
+    original_history = server.succeed("kuma-fixture Original").strip()
     server.succeed("magickuma status --client web | grep OK")
     export = "/var/lib/magickuma-export/snapshot.json"
     server.wait_until_succeeds("magickuma doctor --verbose")
@@ -156,10 +186,11 @@ pkgs.testers.runNixOSTest {
     server.succeed("systemctl start magickuma-reader")
     server.wait_until_succeeds("magickuma doctor --verbose")
     server.wait_until_succeeds("kuma-fixture Changed")
-    assert original_id == server.succeed("kuma-fixture Changed").strip()
+    assert original_history == server.succeed("kuma-fixture Changed").strip()
     server.succeed("systemctl stop magickuma-server")
     client.succeed("systemctl restart nginx; systemctl is-active nginx; curl -fsS http://localhost/ >/dev/null")
     server.succeed("systemctl start magickuma-server")
+    peer.shutdown()
     client.shutdown()
     server.succeed("systemctl restart magickuma-server")
     server.wait_until_succeeds(f"grep -q Changed {export}")
@@ -177,13 +208,29 @@ pkgs.testers.runNixOSTest {
     server.succeed("mv /var/lib/saved-state /var/lib/magickuma")
     server.succeed("systemctl start magickuma-server")
     server.wait_until_succeeds("magickuma status --all | grep OK")
-    # Restore only durable data from a cold backup. No export or runtime files.
-    server.succeed("systemctl stop magickuma-reader magickuma-server uptime-kuma")
-    server.succeed("cd /var/lib && tar -cf /tmp/cold.tar magickuma magickuma-autokuma private/uptime-kuma")
-    server.succeed("cd /var/lib && mkdir previous && mv magickuma magickuma-autokuma private/uptime-kuma magickuma-export previous/ && tar -xf /tmp/cold.tar")
-    server.succeed("systemctl start uptime-kuma magickuma-server magickuma-reader")
-    server.wait_until_succeeds("magickuma doctor --verbose")
-    server.wait_until_succeeds("kuma-fixture Changed")
-    assert original_id == server.succeed("kuma-fixture Changed").strip()
+    # Restrict a disposable export mount, leaving authoritative state intact.
+    server.succeed("systemctl stop magickuma-reader magickuma-server")
+    server.succeed("mount -t tmpfs -o size=1m tmpfs /var/lib/magickuma-export && chown magickuma:magickuma /var/lib/magickuma-export")
+    server.succeed("systemctl start magickuma-server")
+    server.wait_until_succeeds(f"grep -q Changed {export}")
+    server.succeed(f"(dd if=/dev/zero of={export}.fill bs=1M count=2 || true) && mv {export} {export}.saved")
+    server.wait_until_succeeds("curl -fsS http://127.0.0.1:8085/metrics | grep -E '^magickuma_generation_failures_total [1-9]'")
+    server.fail("magickuma doctor")
+    server.succeed(f"rm {export}.fill")
+    server.wait_until_succeeds(f"cmp {export} {export}.saved")
+    server.succeed("systemctl stop magickuma-server uptime-kuma")
+    # The test driver shares /tmp/shared between guests. Include the test
+    # credentials so the replacement reader can log into the restored Kuma.
+    server.succeed("tar -C / -cf /tmp/shared/cold.tar var/lib/magickuma var/lib/magickuma-autokuma var/lib/private/uptime-kuma run/mk-test")
+    server.shutdown()
+    restored.start()
+    restored.wait_for_unit("multi-user.target")
+    restored.succeed("systemctl stop uptime-kuma nginx")
+    restored.succeed("mv /var/lib/private/uptime-kuma /var/lib/unused-kuma && tar -C / -xf /tmp/shared/cold.tar && rm /tmp/shared/cold.tar")
+    restored.succeed("systemctl start uptime-kuma nginx magickuma-server magickuma-reader")
+    restored.wait_until_succeeds("magickuma doctor --verbose")
+    restored.wait_until_succeeds("kuma-fixture Changed")
+    restored.succeed(f"grep -q 'peer.health' {export} && grep -q 'web.health' {export}")
+    assert original_history == restored.succeed("kuma-fixture Changed").strip()
   '';
 }

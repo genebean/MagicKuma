@@ -14,7 +14,7 @@ The project starts at cmd/magickuma. The internal/magic package owns strict
 JSON parsing, destination policy, the single-writer state store, the HTTP
 interface and supervision of the static-file reader. The nix directory
 contains independent modules. The tests directory holds the live Kuma
-fixture and the two-machine NixOS test. CI and release helpers live in ci.
+fixture and the multi-machine NixOS test. CI and release helpers live in ci.
 
 Read docs/architecture.md, docs/security.md and docs/operations.md before
 changing delegated capabilities. Find the relevant work item under the
@@ -39,7 +39,7 @@ Use the pinned flake or a supported, patched Go toolchain. Run:
     gofmt -l cmd internal
     go mod tidy -diff
     go vet ./...
-    go test -race -coverpkg=./... -coverprofile=coverage.out ./...
+    go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
     go tool cover -func=coverage.out
     nix flake check --all-systems --no-build
     nix build -L --no-link .#checks.x86_64-linux.publication

@@ -51,7 +51,10 @@ jobs:
         with: { go-version: stable, cache: false }
       - run: go install gotest.tools/gotestsum@v1.13.0
       - name: Unit, HTTPS and race tests
-        run: gotestsum --junitfile unit.xml -- -race -coverpkg=./... -coverprofile=coverage.out ./...
+        run: |
+          seed=$(date +%s%N)
+          echo "Reproduce with go test -race -count=1 -shuffle=$seed -coverpkg=./... ./..."
+          gotestsum --junitfile unit.xml -- -race -count=1 -shuffle="$seed" -coverpkg=./... -coverprofile=coverage.out ./...
       - name: Report statement coverage
         run: |
           go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY" total.txt
@@ -77,9 +80,21 @@ jobs:
         with: { go-version: stable, cache: false }
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: '22' }
+      - name: Check out the pre-release upgrade baseline
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: 929a872b08d15b513ca37f3dbc60ffecfda59fcf
+          path: baseline
+      - name: Build the prior receiver
+        run: go build -C baseline -o "$RUNNER_TEMP/prior" ./cmd/magickuma
       - name: AutoKuma 2.0.0 and Uptime Kuma 2.5.13
+        env:
+          PRIOR_RECEIVER: ${{ runner.temp }}/prior
         run: python3 ci/report.py live.xml --name upstream-lifecycle -- bash ci/live.sh
       - if: always() && hashFiles('live.xml') != ''
+        env:
+          PRIOR_RECEIVER: ${{ runner.temp }}/prior
         run: python3 ci/report.py live.xml --summary
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

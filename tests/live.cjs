@@ -137,8 +137,11 @@ async function setupReceiver(receiverPort, upstream, target) {
       clients: { site: policy },
     }),
   );
-  execFileSync(mk, ["init", "-config", config]);
-  const receiver = start(mk, ["serve", "-config", config]);
+  // CI creates the initial state with a pinned older binary. Recovery
+  // below starts the PR binary and verifies it can continue that state.
+  const initial = process.env.PRIOR_RECEIVER || mk;
+  execFileSync(initial, ["init", "-config", config]);
+  const receiver = start(initial, ["serve", "-config", config]);
   await until(async () => (await fetch(upstream + "/readyz")).ok, "receiver");
   return { receiver, config, snapshot, token };
 }
