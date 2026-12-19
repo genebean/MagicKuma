@@ -80,13 +80,13 @@ func (d deployment) start(t *testing.T) func() {
 	done := make(chan error, 1)
 	go func() { done <- run(ctx, []string{"serve", "-config", d.config}) }()
 	stop := func() {
+		// Allow the receiver its full 15-second graceful shutdown window.
 		cancel()
 		select {
 		case err := <-done:
 			if err != nil {
 				t.Error(err)
 			}
-			// Allow the receiver its full 15-second graceful shutdown window.
 		case <-time.After(20 * time.Second):
 			t.Fatal("server failed to stop")
 		}

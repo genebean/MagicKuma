@@ -61,7 +61,9 @@ func (s *Store) overview(id string) Overview {
 	now := time.Now().UTC()
 	result := Overview{
 		Clients:   make(map[string]ClientStatus),
-		Generated: s.exportCurrent(), StorageOK: !s.fenced && !s.storageFailed && checkStorage(s.c) == nil, Version: Version,
+		Generated: s.exportCurrent(),
+		StorageOK: !s.storageFailed && s.checkWriter() == nil,
+		Version:   Version,
 	}
 	add := func(name string) {
 		if id == "" || id == name {
@@ -107,8 +109,7 @@ func (s *Store) ListenAdmin() (net.Listener, error) {
 		return nil, err
 	}
 	if err := os.Chmod(path, 0600); err != nil {
-		listener.Close()
-		return nil, err
+		return nil, errors.Join(err, listener.Close())
 	}
 	return listener, nil
 }
@@ -167,10 +168,7 @@ func OfflineAdmin(c Config, action, id, key string) error {
 func (s *Store) Admin(action, id, key string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.fenced {
-		return errUncertain
-	}
-	if err := checkStorage(s.c); err != nil {
+	if err := s.checkWriter(); err != nil {
 		return err
 	}
 	if err := s.changeRecord(action, id, key); err != nil {

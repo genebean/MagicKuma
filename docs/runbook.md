@@ -73,7 +73,7 @@ Stop the dedicated reader and receiver for a consistent filesystem backup. Prese
 - `/var/lib/magickuma-autokuma` for AutoKuma's ownership records.
 - Uptime Kuma's own backup for monitor history.
 
-Restore matching state with services stopped. Check mounts and permissions, then start the receiver, verify status and start the reader. The receiver regenerates the export from persisted state. Recheck Kuma before resuming normal operation.
+A missing manifest or a changed writer lock can indicate a partial restore. Never edit the client list in the marker to bypass a storage error. Restore matching state with services stopped. Check mounts and permissions, then start the receiver, verify status and start the reader. The receiver regenerates the export from persisted state. Recheck Kuma before resuming normal operation.
 
 ## Review upgrades
 

@@ -1,11 +1,14 @@
 package magic
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -85,16 +88,40 @@ func Initialize(c Config) error {
 	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return err
 	}
-	if _, err := loadRecords(c); err != nil {
+	records, err := loadRecords(c)
+	if err != nil {
 		return err
 	}
-	return atomicFile(filepath.Join(c.StateDir, marker), []byte(marker+"\n"), 0600)
+	return writeInventory(c, records)
+}
+
+// Records are retained even after decommissioning. Only a client's first
+// publication grows this list. A crash between the record and inventory
+// renames can leave an extra record, which restore adopts before serving.
+func writeInventory(c Config, records map[string]record) error {
+	path := filepath.Join(c.StateDir, marker)
+	lines := append([]string{marker}, slices.Sorted(maps.Keys(records))...)
+	data := []byte(strings.Join(lines, "\n") + "\n")
+	if current, err := os.ReadFile(path); err == nil && bytes.Equal(current, data) {
+		return nil
+	}
+	return atomicFile(path, data, 0600)
 }
 
 func checkStorage(c Config) error {
 	data, err := os.ReadFile(filepath.Join(c.StateDir, marker))
-	if err != nil || string(data) != marker+"\n" {
+	lines := strings.Split(strings.TrimSuffix(string(data), "\n"), "\n")
+	if err != nil || !bytes.HasSuffix(data, []byte("\n")) || lines[0] != marker {
 		return errors.New("state unavailable: check mounts and backups; run init only on first installation or upgrade")
+	}
+	for _, id := range lines[1:] {
+		if !idPattern.MatchString(id) {
+			return errors.New("invalid state inventory; check backups")
+		}
+		info, err := os.Lstat(filepath.Join(c.StateDir, "manifests", id+".json"))
+		if err != nil || !info.Mode().IsRegular() {
+			return fmt.Errorf("missing or invalid manifest for %s; restore state from backup", id)
+		}
 	}
 	for _, d := range []string{c.StateDir, filepath.Join(c.StateDir, "manifests"), filepath.Join(c.StateDir, "metadata")} {
 		if err := checkOwnedDirectory(d); err != nil {
@@ -102,6 +129,21 @@ func checkStorage(c Config) error {
 		}
 	}
 	return nil
+}
+
+// The lock belongs to the open inode. Replacing the path does not move
+// that lock, even when the replacement contains a valid backup.
+func (s *Store) checkWriter() error {
+	if s.fenced {
+		return errUncertain
+	}
+	held, err := s.lock.Stat()
+	path, pathErr := os.Lstat(filepath.Join(s.c.StateDir, "writer.lock"))
+	if err != nil || pathErr != nil || !os.SameFile(held, path) {
+		s.fenced = true
+		return errors.New("writer lock changed; verify storage and restart receiver")
+	}
+	return checkStorage(s.c)
 }
 
 func Open(c Config) (*Store, error) {
