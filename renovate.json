@@ -1,7 +1,7 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
-    "config:recommended",
+    "github>genebean/.github:renovate-base",
     "helpers:pinGitHubActionDigests",
     "docker:pinDigests"
   ],
@@ -11,28 +11,20 @@
   },
   "lockFileMaintenance": {
     "enabled": true,
-    "schedule": [
-      "before 5am on monday"
-    ]
+    "schedule": ["before 5am on monday"]
   },
   "customManagers": [
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^ci\\/secrets\\.sh$/"
-      ],
-      "matchStrings": [
-        "version=(?<currentValue>\\d+\\.\\d+\\.\\d+)"
-      ],
+      "managerFilePatterns": ["/^ci\\/secrets\\.sh$/"],
+      "matchStrings": ["version=(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
       "depNameTemplate": "betterleaks/betterleaks",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.*)$"
     },
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^ci\\/live\\.sh$/"
-      ],
+      "managerFilePatterns": ["/^ci\\/live\\.sh$/"],
       "matchStrings": [
         "(?:^|\\n)kuma_version=(?<currentValue>\\d+\\.\\d+\\.\\d+)\\n"
       ],
@@ -42,21 +34,15 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^ci\\/live\\.sh$/"
-      ],
-      "matchStrings": [
-        "autokuma_version=(?<currentValue>\\d+\\.\\d+\\.\\d+)"
-      ],
+      "managerFilePatterns": ["/^ci\\/live\\.sh$/"],
+      "matchStrings": ["autokuma_version=(?<currentValue>\\d+\\.\\d+\\.\\d+)"],
       "depNameTemplate": "BigBoot/AutoKuma",
       "datasourceTemplate": "github-releases",
       "extractVersionTemplate": "^v(?<version>.*)$"
     },
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^\\.github\\/workflows\\/ci\\.yml$/"
-      ],
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/ci\\.yml$/"],
       "matchStrings": [
         "go install golang.org/x/vuln/cmd/govulncheck@(?<currentValue>v[\\d.]+)"
       ],
@@ -65,9 +51,7 @@
     },
     {
       "customType": "regex",
-      "managerFilePatterns": [
-        "/^\\.github\\/workflows\\/ci\\.yml$/"
-      ],
+      "managerFilePatterns": ["/^\\.github\\/workflows\\/ci\\.yml$/"],
       "matchStrings": [
         "go install gotest.tools/gotestsum@(?<currentValue>v[\\d.]+)"
       ],
@@ -85,6 +69,15 @@
       "prBodyNotes": [
         "Verify the release artifact checksum and source revision together, then update the compatibility documentation. CI checks the existing pins until reviewed."
       ]
+    },
+    {
+      "matchPackageNames": ["golang", "go", "golang.org/toolchain"],
+      "groupName": "Go toolchain"
+    },
+    {
+      "matchPackageNames": ["louislam/uptime-kuma", "BigBoot/AutoKuma"],
+      "groupName": "Kuma compatibility fixtures",
+      "automerge": false
     }
   ]
 }
