@@ -1,6 +1,6 @@
 # Working on MagicKuma
 
-Use focused branches and pull requests. Keep the default branch deployable. Link a change to its tracking issue. Use ordinary Go and the standard library unless a dependency buys a concrete capability. Run gofmt, go vet ./..., go test -race ./..., and nix flake check for the platforms affected.
+Use focused branches and pull requests. Keep the default branch deployable. Link a change to its tracking issue. Use ordinary Go and the standard library unless a dependency buys a concrete capability. Run gofmt, go vet ./..., go test -race -shuffle=on -count=1 ./..., and nix flake check for the platforms affected.
 
 The token selects the client namespace. Treat every byte in a publication as untrusted. Review a new field through the entire chain from JSON through AutoKuma's template and TOML conversion to the check Uptime Kuma actually executes. Pair every delegated capability with policy tests. Keep network destinations, credentials, and payloads out of logs.
 
@@ -14,19 +14,19 @@ The project starts at cmd/magickuma. The internal/magic package owns strict
 JSON parsing, destination policy, the single-writer state store, the HTTP
 interface and supervision of the static-file reader. The nix directory
 contains independent modules. The tests directory holds the live Kuma
-fixture and the two-machine NixOS test. CI and release helpers live in ci.
+fixture and the multi-machine NixOS test. CI and release helpers live in ci.
 
 Read docs/architecture.md, docs/security.md and docs/operations.md before
-changing delegated capabilities. Start with issue #1 to find the relevant
-work item. The compatibility fixture uses AutoKuma 2.0.0 and Uptime Kuma
-2.5.12. Verify any changed behavior against tagged source and a real test.
+changing delegated capabilities. Find the relevant work item under the
+[tracking epic](https://github.com/genebean/MagicKuma/issues/1). The compatibility fixture uses AutoKuma 2.0.0 and Uptime Kuma
+2.5.13. Verify any changed behavior against tagged source and a real test.
 
 Use a short imperative commit subject of at most 50 characters. Leave one
 blank line before the body and wrap prose at 72 characters. Every
 agent-authored commit includes a Co-authored-by trailer identifying the
-agent and the actual model used. For this session the trailer is:
+agent and the actual model used. Example trailer for GPT-6.3 Astra
 
-    Co-authored-by: OpenAI Codex (GPT-6) <codex@openai.com>
+    Co-authored-by: OpenAI Codex (GPT-6.3 Astra) <codex@openai.com>
 
 Keep checks in dependency order: formatting and vet, race-tested Go tests,
 then live upstream and NixOS VM integration. Publish JUnit results and a
@@ -34,12 +34,13 @@ GitHub job summary. Avoid leaking target URLs or tokens through public
 metrics or test artifacts. Exercise operational probes through failures.
 Central receiver health monitors must work even if publication is down.
 
-Use the pinned flake or Go 1.24+ for development. Run:
+Use the pinned flake or a supported, patched Go toolchain. Run:
 
     gofmt -l cmd internal
     go mod tidy -diff
     go vet ./...
-    go test -race ./...
+    go test -race -shuffle=on -count=1 -coverpkg=./... -coverprofile=coverage.out ./...
+    go tool cover -func=coverage.out
     nix flake check --all-systems --no-build
     nix build -L --no-link .#checks.x86_64-linux.publication
     bash ci/live.sh
@@ -50,3 +51,11 @@ clear dependency/base and record which checks actually ran. Scope all
 fixtures to disposable state. A release tag is an explicit maintainer
 action after review. Changes to this repository do not authorize a
 deployment to a consumer's infrastructure.
+
+Keep combined Go statement coverage at or above 90%. Include a realistic
+failure test for every recovery change. Test Unix administration on Linux
+and keep the public API separate from local commands. For the installed
+operator workflow, start at [the runbook](docs/runbook.md). Never
+initialize state automatically after startup fails. Verify new release
+artifact hashes and the upstream source revision together before merging
+dependency updates.

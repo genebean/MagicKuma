@@ -1,0 +1,39 @@
+groups:
+  - name: magickuma
+    rules:
+      - alert: MagicKumaUnreachable
+        expr: up{job="magickuma"} == 0 or absent(up{job="magickuma"})
+        for: 3m
+        labels: { severity: critical }
+        annotations:
+          summary: 'Check the MagicKuma scrape target and receiver service on {{ $labels.instance }}'
+      - alert: MagicKumaStorage
+        expr: magickuma_storage_ok{job="magickuma"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: 'Check mounts and backups on {{ $labels.instance }} before restarting'
+      - alert: MagicKumaExportPending
+        expr: magickuma_generation_pending{job="magickuma"} > 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Inspect export permissions and free space on {{ $labels.instance }}'
+      - alert: MagicKumaReaderBehind
+        expr: magickuma_reader_current{job="magickuma"} == 0
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Check the MagicKuma reader service on {{ $labels.instance }}'
+      - alert: MagicKumaPublicationStale
+        expr: magickuma_stale_clients{job="magickuma"} > 0
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Run magickuma status --all on {{ $labels.instance }} to identify overdue clients'
+      - alert: MagicKumaRetirementNeeded
+        expr: magickuma_pending_retirements{job="magickuma"} > 0
+        for: 15m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Review pending checks in Kuma before acknowledging retirement on {{ $labels.instance }}'
