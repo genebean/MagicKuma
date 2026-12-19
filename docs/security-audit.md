@@ -49,3 +49,18 @@ Two independent AI reviewers examined implementation complexity and first-time o
 - Release archives were built and scanned locally. Publishing a real tag and exercising registry/release credentials is a maintainer operation. No production deployment or network penetration testing was part of this audit.
 
 [Go vulnerability scanning](https://go.dev/doc/security/vuln/) · [GitHub Actions secure use](https://docs.github.com/en/actions/reference/security/secure-use) · [OWASP SSRF guidance](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html) · [Betterleaks release](https://github.com/betterleaks/betterleaks/releases/tag/v1.10.1)
+
+## Operator changes reviewed December 18, 2026
+
+The follow-up review covers first-party storage initialization and recovery,
+policy preview, proxy receipts, scoped offline administration and local
+control. The private socket uses a separate handler from the HTTP listener.
+Anyone with access to the receiver account can perform administrative
+actions. Keep that account and its state directory private. Missing state
+requires operator intervention. An intact directory marker alone cannot
+detect restoration of an older but internally consistent backup.
+
+See [testing](testing.md) for regression coverage and the [runbook](runbook.md)
+for recovery. Readiness covers local generation and pending retirements.
+Verify execution in Kuma separately. This review does not certify downstream
+software, production egress controls or a particular deployment.

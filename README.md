@@ -8,6 +8,12 @@ MagicKuma accepts HTTPS snapshots. AutoKuma synchronizes the definitions into Up
 
 **AI authorship.** OpenAI Codex (GPT-6) produced the initial implementation, tests, and documentation from requirements and design decisions supplied by the maintainer. Agent-authored commits identify the model in a co-author trailer.
 
+## Start here
+
+- [Install, add a host, verify a check or recover from an alert](docs/runbook.md)
+- [NixOS client and server](examples/nixos.nix) and [flake configuration](docs/configuration.md)
+- [Standalone installation](docs/operations.md) and [publication with curl](docs/api.md)
+
 ## Try it
 
 From a checkout with Go installed, run the following commands. The first two build the CLI and validate a sample monitor locally. The third creates the publisher token and its receiver-side hash in a private directory outside the checkout.
@@ -15,12 +21,12 @@ From a checkout with Go installed, run the following commands. The first two bui
 ```sh
 go build -o magickuma ./cmd/magickuma
 ./magickuma validate -manifest examples/monitors.json
-secrets=$(mktemp -d)
+secrets=$(mktemp -d) || exit 1
 ./magickuma token generate -token-file "$secrets/web.token" -hash-file "$secrets/web.sha256"
 printf 'Credential directory: %s\n' "$secrets"
 ```
 
-Initialize storage once with `magickuma init -config /etc/magickuma/server.json` or `sudo systemctl start magickuma-init.service` on NixOS. Configure a loopback receiver behind HTTPS, then publish using the token file. AutoKuma 2.0.0 and Uptime Kuma 2.5.12 have been tested together with a disposable Linux instance. An empty publication withdraws the declaration and flags the running check for explicit retirement, preserving its history.
+Transfer the raw token to the publisher and the hash to the receiver. Follow the installation guide for your platform before initializing storage. Keep the files in your secret manager and remove temporary copies after provisioning. AutoKuma 2.0.0 and Uptime Kuma 2.5.13 have been tested together with a disposable Linux instance. An empty publication withdraws the declaration and flags the running check for explicit retirement, preserving its history.
 
 - [Standalone setup, supported checks, rotation and retirement](docs/operations.md)
 - [Example server configuration](examples/server.json)

@@ -19,14 +19,14 @@ fixture and the two-machine NixOS test. CI and release helpers live in ci.
 Read docs/architecture.md, docs/security.md and docs/operations.md before
 changing delegated capabilities. Find the relevant work item under the
 [tracking epic](https://github.com/genebean/MagicKuma/issues/1). The compatibility fixture uses AutoKuma 2.0.0 and Uptime Kuma
-2.5.12. Verify any changed behavior against tagged source and a real test.
+2.5.13. Verify any changed behavior against tagged source and a real test.
 
 Use a short imperative commit subject of at most 50 characters. Leave one
 blank line before the body and wrap prose at 72 characters. Every
 agent-authored commit includes a Co-authored-by trailer identifying the
-agent and the actual model used. For this session the trailer is:
+agent and the actual model used. Example trailer for GPT-6.3 Astra
 
-    Co-authored-by: OpenAI Codex (GPT-6) <codex@openai.com>
+    Co-authored-by: OpenAI Codex (GPT-6.3 Astra) <codex@openai.com>
 
 Keep checks in dependency order: formatting and vet, race-tested Go tests,
 then live upstream and NixOS VM integration. Publish JUnit results and a
@@ -39,7 +39,8 @@ Use the pinned flake or a supported, patched Go toolchain. Run:
     gofmt -l cmd internal
     go mod tidy -diff
     go vet ./...
-    go test -race ./...
+    go test -race -coverpkg=./... -coverprofile=coverage.out ./...
+    go tool cover -func=coverage.out
     nix flake check --all-systems --no-build
     nix build -L --no-link .#checks.x86_64-linux.publication
     bash ci/live.sh
@@ -50,3 +51,11 @@ clear dependency/base and record which checks actually ran. Scope all
 fixtures to disposable state. A release tag is an explicit maintainer
 action after review. Changes to this repository do not authorize a
 deployment to a consumer's infrastructure.
+
+Keep combined Go statement coverage at or above 90%. Include a realistic
+failure test for every recovery change. Test Unix administration on Linux
+and keep the public API separate from local commands. For the installed
+operator workflow, start at [the runbook](docs/runbook.md). Never
+initialize state automatically after startup fails. Verify new release
+artifact hashes and the upstream source revision together before merging
+dependency updates.
