@@ -32,7 +32,7 @@ jobs:
         with: { name: secret-scan-result, path: secrets.xml }
       - name: Check Go vulnerability reachability
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           govulncheck ./...
       - name: Compile the supported binaries
         run: |
@@ -54,7 +54,7 @@ jobs:
         run: gotestsum --junitfile unit.xml -- -race -coverpkg=./... -coverprofile=coverage.out ./...
       - name: Report statement coverage
         run: |
-          go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY" > total.txt
+          go tool cover -func=coverage.out | tail -1 | tee -a "$GITHUB_STEP_SUMMARY" total.txt
           awk '$NF + 0 < 90 { print "Combined statement coverage must reach 90%"; exit 1 }' total.txt
       - if: always() && hashFiles('unit.xml') != ''
         run: python3 ci/report.py unit.xml --summary
@@ -75,9 +75,9 @@ jobs:
         with: { persist-credentials: false }
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with: { go-version: stable, cache: false }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with: { node-version: '22' }
-      - name: AutoKuma 2.0.0 and Uptime Kuma 2.5.12
+      - name: AutoKuma 2.0.0 and Uptime Kuma 2.5.13
         run: python3 ci/report.py live.xml --name upstream-lifecycle -- bash ci/live.sh
       - if: always() && hashFiles('live.xml') != ''
         run: python3 ci/report.py live.xml --summary
@@ -92,7 +92,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with: { persist-credentials: false }
-      - uses: cachix/install-nix-action@382a9ed9481c7c1f94f68b72ef105b3417c73877 # v32.1.0
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
         with:
           extra_nix_config: system-features = nixos-test benchmark big-parallel kvm
       - name: Check flake outputs on all supported systems
@@ -124,5 +124,5 @@ jobs:
           container=$(docker create magickuma:test)
           trap 'docker rm "$container" >/dev/null' EXIT
           docker cp "$container:/magickuma" "$RUNNER_TEMP/magickuma-image"
-          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
           govulncheck -mode=binary "$RUNNER_TEMP/magickuma-image"

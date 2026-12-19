@@ -1,7 +1,8 @@
 { pkgs, self }:
 pkgs.testers.runNixOSTest {
   name = "magickuma-publication";
-  nodes.server = { pkgs, ... }: {
+  nodes.server = { config, pkgs, ... }: {
+    environment.etc."mk-preview".source = config.system.build.magickumaPreview;
     imports = [ self.nixosModules.server ];
     services.uptime-kuma.enable = true;
     virtualisation.memorySize = 2560;
@@ -18,20 +19,34 @@ pkgs.testers.runNixOSTest {
       };
       enable = true;
       clients.web = {
-        tokenHashFiles = [ "/run/mk-test/hash" "/run/mk-test/second" ];
-        allowedMonitorTypes = [ "http" ]; allowedNetworks = [ "127.0.0.1/32" ]; allowedPorts = [ 8085 ];
+        tokenHashFiles = [
+          "/run/mk-test/hash"
+          "/run/mk-test/second"
+        ];
+        allowedMonitorTypes = [ "http" ];
+        allowedNetworks = [ "127.0.0.1/32" ];
+        allowedPorts = [ 8085 ];
       };
     };
     networking.firewall.allowedTCPPorts = [ 443 ];
     services.nginx.enable = true;
     services.nginx.virtualHosts.server = {
-      onlySSL = true; sslCertificate = "/run/mk-test/cert.pem"; sslCertificateKey = "/run/mk-test/key.pem";
+      onlySSL = true;
+      sslCertificate = "/run/mk-test/cert.pem";
+      sslCertificateKey = "/run/mk-test/key.pem";
       locations."/api/v1/".proxyPass = "http://127.0.0.1:8085";
     };
     systemd.services.magickuma-fixture = {
       wantedBy = [ "multi-user.target" ];
-      before = [ "nginx.service" "magickuma-server.service" "nginx-config-reload.service" ];
-      serviceConfig = { Type = "oneshot"; RemainAfterExit = true; };
+      before = [
+        "nginx.service"
+        "magickuma-server.service"
+        "nginx-config-reload.service"
+      ];
+      serviceConfig = {
+        Type = "oneshot";
+        RemainAfterExit = true;
+      };
       script = ''
         install -d -m 0750 -g nginx /run/mk-test
         umask 077
@@ -57,15 +72,23 @@ pkgs.testers.runNixOSTest {
     services.nginx.enable = true;
     services.nginx.virtualHosts.localhost.locations."/".return = "200 ok";
     services.magickuma.client = {
-      enable = true; url = "https://server"; tokenFile = "/run/web.token";
-      triggerServices = [ "nginx.service" ]; interval = "4s"; jitter = "0"; retryDelay = "2s";
+      enable = true;
+      url = "https://server";
+      tokenFile = "/run/web.token";
+      triggerServices = [ "nginx.service" ];
+      interval = "4s";
+      jitter = "0";
+      retryDelay = "2s";
     };
     monitoring.magickuma.monitors.health = {
-      type = "http"; name = "Original"; url = "http://127.0.0.1:8085/healthz";
+      type = "http";
+      name = "Original";
+      url = "http://127.0.0.1:8085/healthz";
     };
     systemd.services.magickuma-publish.environment.SSL_CERT_FILE = "/run/test-ca.pem";
     systemd.timers.magickuma-publish.timerConfig.AccuracySec = "1s";
-    specialisation.changed.configuration.monitoring.magickuma.monitors.health.name = lib.mkForce "Changed";
+    specialisation.changed.configuration.monitoring.magickuma.monitors.health.name =
+      lib.mkForce "Changed";
     virtualisation.memorySize = 1536;
   };
   testScript = ''
@@ -81,6 +104,7 @@ pkgs.testers.runNixOSTest {
     server.succeed("systemctl start magickuma-server.service")
     server.wait_for_unit("magickuma-server.service")
     server.succeed("systemctl start magickuma-validate.service")
+    server.succeed("/etc/mk-preview | grep '0 new retirements'")
     server.wait_for_unit("nginx.service")
     server.succeed("systemctl start magickuma-reader.service")
     server.wait_for_unit("magickuma-reader.service")
