@@ -193,7 +193,7 @@ async function setupPublisher(upstream, token) {
   const endpoint = "https://127.0.0.1:" + tlsPort,
     manifest = dir + "/manifest.json";
   // The CLI runs asynchronously so the TLS proxy in this process can serve it.
-  async function publish(monitors) {
+  async function publish(monitors, expectedExit = 0) {
     fs.writeFileSync(manifest, JSON.stringify({ schemaVersion: 1, monitors }));
     const child = start(
       mk,
@@ -209,7 +209,7 @@ async function setupPublisher(upstream, token) {
       { SSL_CERT_FILE: cert },
     );
     const [code] = await once(child, "exit");
-    assert.equal(code, 0);
+    assert.equal(code, expectedExit);
   }
   return publish;
 }
@@ -268,20 +268,7 @@ async function verifyRecoveryAndRetirement(
     "recovery",
   );
   await publish({});
-  await until(
-    () => Object.keys(JSON.parse(fs.readFileSync(snapshot))).length === 0,
-    "empty generation",
-  );
-  // Wait for the supervisor to switch to an immutable empty directory.
-  await until(() => {
-    const inputs = fs
-      .readdirSync(dir + "/inputs")
-      .filter((name) => name.startsWith("input-"));
-    return (
-      inputs.length === 1 &&
-      fs.readdirSync(dir + "/inputs/" + inputs[0]).length === 0
-    );
-  }, "reader adoption of empty generation");
+  await waitForEmptyReader(snapshot);
   assert.equal((await get(id)).id, id);
   assert.equal((await get(manual.monitorID)).name, "Manual");
   assert.equal((await fetch(upstream + "/readyz")).status, 503);
@@ -304,6 +291,99 @@ async function verifyRecoveryAndRetirement(
   assert.equal((await get(id)).active, false);
   console.log(
     "PASS: HTTPS CLI, live add/edit with stable Kuma ID, recovery, keep, manual coexistence and acknowledged retirement",
+  );
+  return receiver;
+}
+
+async function waitForEmptyReader(snapshot) {
+  await until(
+    () => Object.keys(JSON.parse(fs.readFileSync(snapshot))).length === 0,
+    "empty generation",
+  );
+  // Wait for the supervisor to switch to an immutable empty directory.
+  await until(() => {
+    const inputs = fs
+      .readdirSync(dir + "/inputs")
+      .filter((name) => name.startsWith("input-"));
+    return (
+      inputs.length === 1 &&
+      fs.readdirSync(dir + "/inputs/" + inputs[0]).length === 0
+    );
+  }, "reader adoption of empty generation");
+}
+
+async function verifyPolicyRevocation(
+  runtime,
+  publish,
+  monitors,
+  monitor,
+  manual,
+  upstream,
+) {
+  const { config, snapshot, receiver } = runtime;
+  const check = { ...monitor, name: "Restricted" };
+  await publish({ restricted: check });
+  const { id } = await until(
+    () => monitors.get(check.name),
+    "create before revocation",
+  );
+  const get = async (id) => (await emit("getMonitor", id)).monitor;
+  assert.equal((await get(id)).active, true);
+
+  // Withdraw the destination grant while keeping the token valid.
+  const proposed = JSON.parse(fs.readFileSync(config));
+  proposed.clients.site.allowedNetworks = [];
+  fs.writeFileSync(config, JSON.stringify(proposed));
+  const preview = execFileSync(mk, ["validate", "-config", config], {
+    encoding: "utf8",
+  });
+  assert.match(preview, /site\/restricted.*outside client policy/);
+  assert.ok(JSON.parse(fs.readFileSync(snapshot))["site.restricted"]);
+  await stop(receiver);
+  start(mk, ["serve", "-config", config]);
+  await until(
+    async () => (await fetch(upstream + "/readyz")).status === 503,
+    "quarantine",
+  );
+  await waitForEmptyReader(snapshot);
+
+  const socketPath = path.join(proposed.stateDir, "admin", "control.sock");
+  const status = () =>
+    JSON.parse(
+      execFileSync(mk, [
+        "status",
+        "--client",
+        "site",
+        "--socket",
+        socketPath,
+        "--json",
+      ]),
+    ).clients.site;
+  assert.match(status().pendingRetirement.restricted, /outside client policy/);
+  // A fresh ID distinguishes destination denial from the pending-ID guard.
+  await publish({ another: check }, 3);
+  assert.equal(status().declared, 1);
+  assert.equal((await get(id)).active, true);
+  assert.equal((await get(manual.monitorID)).name, "Manual");
+
+  // Keep preserves the original check. Only the operator can stop execution.
+  await emit("pauseMonitor", id);
+  await until(async () => (await get(id)).active === false, "operator pause");
+  execFileSync(mk, [
+    "ack-retired",
+    "--client",
+    "site",
+    "--monitor",
+    "restricted",
+    "--socket",
+    socketPath,
+  ]);
+  await publish({});
+  assert.equal(status().declared, 0);
+  assert.equal((await fetch(upstream + "/readyz")).status, 200);
+  assert.equal((await get(id)).active, false);
+  console.log(
+    "PASS: destination revocation, quarantine, preserved check and explicit pause",
   );
 }
 async function main() {
@@ -339,7 +419,21 @@ async function main() {
     monitor,
     () => delegatedRequests,
   );
-  await verifyRecoveryAndRetirement(runtime, publish, id, manual, upstream);
+  runtime.receiver = await verifyRecoveryAndRetirement(
+    runtime,
+    publish,
+    id,
+    manual,
+    upstream,
+  );
+  await verifyPolicyRevocation(
+    runtime,
+    publish,
+    monitors,
+    monitor,
+    manual,
+    upstream,
+  );
 }
 main()
   .catch((e) => {
