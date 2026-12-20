@@ -23,6 +23,10 @@ jobs:
           test -z "$(gofmt -l cmd internal)"
           go mod tidy -diff
           python3 ci/versions.py
+          python3 ci/release-notes.py "v$(cat VERSION)" > "$RUNNER_TEMP/notes.md"
+          if python3 ci/release-notes.py v-invalid 2>/dev/null; then
+            exit 1
+          fi
           go vet ./...
       - name: Scan repository history for secrets
         run: python3 ci/report.py secrets.xml --name repository-secrets -- bash ci/secrets.sh
@@ -111,6 +115,10 @@ jobs:
           extra_nix_config: system-features = nixos-test benchmark big-parallel kvm
       - name: Check flake outputs on all supported systems
         run: nix flake check --all-systems --no-build
+      - name: Verify the flake reports the version and revision
+        run: |
+          revision=$(git rev-parse HEAD)
+          test "$(nix run .# -- version)" = "v$(cat VERSION)+${revision:0:7}"
       - name: Evaluate external flake consumers
         run: bash ci/consumer.sh
       - name: Run NixOS VMs
@@ -132,18 +140,20 @@ jobs:
         with: { go-version: stable, cache: false }
       - name: Rehearse archives and multi-platform image without uploading
         run: |
-          bash ci/binaries.sh v0.0.0-ci "$RUNNER_TEMP/dist"
+          tag="v$(cat VERSION)"
+          bash ci/binaries.sh "$tag" "$RUNNER_TEMP/dist"
           (cd "$RUNNER_TEMP/dist" && sha256sum -c SHA256SUMS)
-          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/dist/magickuma-v0.0.0-ci-linux-amd64.tar.gz"
-          test "$("$RUNNER_TEMP/magickuma" version)" = v0.0.0-ci
+          tar -C "$RUNNER_TEMP" -xzf "$RUNNER_TEMP/dist/magickuma-${tag}-linux-amd64.tar.gz"
+          test "$("$RUNNER_TEMP/magickuma" version)" = "$tag"
           docker buildx create --use --name rehearsal
           docker buildx build --platform linux/amd64,linux/arm64 \
-            --output "type=oci,dest=$RUNNER_TEMP/image.tar" --build-arg VERSION=v0.0.0-ci .
+            --output "type=oci,dest=$RUNNER_TEMP/image.tar" --build-arg VERSION="$tag" .
           test -s "$RUNNER_TEMP/image.tar"
       - name: Build and smoke-test non-root OCI image
         run: |
-          docker build -t magickuma:test .
-          docker run --rm magickuma:test version
+          tag="v$(cat VERSION)"
+          docker build --build-arg VERSION="$tag" -t magickuma:test .
+          test "$(docker run --rm magickuma:test version)" = "$tag"
           docker run --rm -v "$PWD/examples:/examples:ro" magickuma:test validate -manifest /examples/monitors.json
       - name: Scan the shipped Go executable
         run: |

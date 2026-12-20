@@ -10,7 +10,8 @@ MagicKuma accepts HTTPS snapshots. AutoKuma synchronizes the definitions into Up
 
 ## Start here
 
-- [Install, add a host, verify a check or recover from an alert](docs/runbook.md)
+- [Choose the Nix flake, a standalone binary or the container](docs/install.md)
+- [Add a host, verify a check or recover from an alert](docs/runbook.md)
 - [NixOS client and server](examples/nixos.nix) and [flake configuration](docs/configuration.md)
 - [Standalone installation](docs/operations.md) and [publication with curl](docs/api.md)
 
