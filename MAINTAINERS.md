@@ -26,8 +26,10 @@ For a Kuma update check the release tag, source revision and binary or frontend 
 
 ## Prepare a release
 
+- Set VERSION to the intended numeric version without a leading v. Move the release notes under the matching heading in CHANGELOG.md. Update the [install examples](docs/install.md). Preview the exact release text with `python3 ci/release-notes.py "v$(cat VERSION)"`. The tag must match the version and changelog. Use only stable numeric tags for this workflow.
 - Run the [verification suite](docs/testing.md). Check the changelog and document upgrade, backup and rollback instructions. Retain the prior release as the next upgrade fixture.
 - The image job rehearses local archives, checksums and OCI output. It never tests registry write credentials. A maintainer must explicitly approve creating a release tag.
 - For a reviewed release tag in the form `v0.1.0`, the release workflow repeats CI, reserves a draft, pushes the image and publishes the archives. Confirm the tag points at the reviewed main commit, verify SHA256SUMS and check both Linux image platforms.
+- Verify public access by downloading an archive and pulling the exact GHCR tag without signing in. Check the package visibility if the image requires authentication.
 - If publishing fails, inspect the draft and registry before retrying. Never repoint a published tag. Use a new patch release for corrections.
 - To roll back a state format change, stop writers and restore matching backups and binaries together. Never remove the marker to make an older version start.

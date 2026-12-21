@@ -4,6 +4,8 @@
   outputs =
     { self, nixpkgs }:
     let
+      version = nixpkgs.lib.removeSuffix "\n" (builtins.readFile ./VERSION);
+      revision = self.shortRev or (self.dirtyShortRev or "local");
       systems = [
         "x86_64-linux"
         "aarch64-linux"
@@ -25,8 +27,8 @@
       packages = each (system: {
         default = nixpkgs.legacyPackages.${system}.buildGoModule {
           pname = "magickuma";
-          version = "0.0.0-${self.shortRev or "dev"}";
-          ldflags = [ "-X github.com/genebean/magickuma/internal/magic.Version=${self.shortRev or "dev"}" ];
+          version = "${version}+${revision}";
+          ldflags = [ "-X github.com/genebean/magickuma/internal/magic.Version=v${version}+${revision}" ];
           src = ./.;
           vendorHash = null;
           subPackages = [ "cmd/magickuma" ];
